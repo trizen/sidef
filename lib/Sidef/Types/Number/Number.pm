@@ -37399,14 +37399,14 @@ sub prev_cubefull {
 }
 
 # =============================================================================
-# Helper: Strong Fermat condition check for a prime (power) p.
+# Helper: Strong Fermat condition check for a native prime p (with bp = base mod p).
 #
 # Returns true iff:
 #   v2(p-1) > k_exp   AND
-#   base^((p-1) >> (v2(p-1) - k_exp))  ≡  congr  (mod p)
+#   bp^((p-1) >> (v2(p-1) - k_exp))  ≡  congr  (mod p)
 # =============================================================================
 sub _strong_fermat_check {
-    my ($p, $base, $k_exp, $congr) = @_;
+    my ($p, $bp, $k_exp, $congr) = @_;
 
     my $val =
       HAS_PRIME_UTIL
@@ -37417,10 +37417,30 @@ sub _strong_fermat_check {
 
     my $pm =
       HAS_PRIME_UTIL
-      ? Math::Prime::Util::powmod($base, ($p - 1) >> ($val - $k_exp), $p)
-      : Math::Prime::Util::GMP::powmod($base, ($p - 1) >> ($val - $k_exp), $p);
+      ? Math::Prime::Util::powmod($bp, ($p - 1) >> ($val - $k_exp), $p)
+      : Math::Prime::Util::GMP::powmod($bp, ($p - 1) >> ($val - $k_exp), $p);
 
     $pm == ($congr % $p);
+}
+
+# =============================================================================
+# Helper: Arbitrary-precision Strong Fermat check for a prime Math::GMPz p_z.
+# =============================================================================
+sub _strong_fermat_check_mpz {
+    my ($p_z, $base_z, $k_exp, $congr) = @_;
+    state $t1 = Math::GMPz::Rmpz_init_nobless();
+    state $t2 = Math::GMPz::Rmpz_init_nobless();
+
+    Math::GMPz::Rmpz_sub_ui($t1, $p_z, 1);
+    my $val = Math::GMPz::Rmpz_scan1($t1, 0);
+    return 0 unless $val > $k_exp;
+
+    Math::GMPz::Rmpz_fdiv_q_2exp($t1, $t1, $val - $k_exp);
+    Math::GMPz::Rmpz_powm($t2, $base_z, $t1, $p_z);
+
+    return Math::GMPz::Rmpz_cmp_ui($t2, 1) == 0 if $congr == 1;
+    Math::GMPz::Rmpz_add_ui($t2, $t2, 1);
+    return Math::GMPz::Rmpz_cmp($t2, $p_z) == 0;
 }
 
 # =============================================================================
@@ -37455,155 +37475,8 @@ sub _sieve_small_range {
 }
 
 # =============================================================================
-# Sieve for k-omega (Fermat) primes using native unsigned-long arithmetic.
-# Pre-conditions: HAS_PRIME_UTIL is true AND $to fits in an unsigned long.
-# =============================================================================
-sub _sieve_omega_ulong {
-    my ($from, $to, $k, $fermat, $strong) = @_;
-
-    my $A = Math::GMPz::Rmpz_get_ui($from);
-    my $B = Math::GMPz::Rmpz_get_ui($to);
-
-    # Raise A to at least the k-th primorial so the smallest possible
-    # product of k distinct primes is always in range.
-    $A = Math::Prime::Util::vecmax($A, Math::GMPz::Rmpz_get_str(_cached_pn_primorial($k), 10));
-
-    return [] if $A > $B;
-
-    my @omega_primes;
-    my %znorder;    # memoised multiplicative orders: p -> ord_{p}(fermat)
-
-    my $generator;
-    $generator = sub {
-        my ($m, $lo, $j, %args) = @_;
-
-        my $hi = Math::Prime::Util::rootint(Math::Prime::Util::divint($B, $m), $j,);
-        return if $lo > $hi;
-
-        # ------------------------------------------------------------------
-        # Base case j == 1: choose the final prime factor.
-        # ------------------------------------------------------------------
-        if ($j == 1) {
-            my $lambda = $args{lambda};
-
-            # Fast path: no Fermat filter, or lambda == 1 (no congruence
-            # constraint on p beyond being prime).
-            if (!$fermat or $lambda == 1) {
-                for (my $p = Math::Prime::Util::next_prime($lo - 1) ; $p <= $hi ; $p = Math::Prime::Util::next_prime($p)) {
-                    next if ($fermat and $fermat % $p == 0);
-                    next if ($strong and !_strong_fermat_check($p, $fermat, $args{k_exp}, $args{congr}));
-
-                    # When m==1 and we have a Fermat filter, start from p^2
-                    # so every candidate n = p^e has at least two prime
-                    # factors counted with multiplicity.
-                    my $v = ($fermat and $m == 1) ? $p * $p : $m * $p;
-                    for (; $v - 1 < $B ; $v *= $p) {
-                        next unless $v >= $A;
-                        if ($fermat) {
-                            last unless Math::Prime::Util::powmod($fermat, $v - 1, $v) == 1;
-                        }
-                        push @omega_primes, $v;
-                    }
-                }
-                return;
-            }
-
-            # Fermat path with lambda > 1: valid prime powers must satisfy
-            # p ≡ m^{-1} (mod lambda).
-            my $t = Math::Prime::Util::invmod($m, $lambda);
-            return                                                        if $t > $hi;
-            $t += Math::Prime::Util::cdivint($lo - $t, $lambda) * $lambda if $t < $lo;
-            return                                                        if $t > $hi;
-
-            for (my $p = $t ; $p <= $hi ; $p += $lambda) {
-                next
-                  unless Math::Prime::Util::is_prime_power($p)
-                  && Math::Prime::Util::gcd($m,      $p) == 1
-                  && Math::Prime::Util::gcd($fermat, $p) == 1;
-                next if ($strong and !_strong_fermat_check($p, $fermat, $args{k_exp}, $args{congr}));
-
-                my $v = $m * $p;
-                next unless $v >= $A;
-
-                # k==1 composites that happen to be prime are excluded.
-                next if ($k == 1 and Math::Prime::Util::is_prime($v));
-                next unless (($v - 1) % ($znorder{$p} //= Math::Prime::Util::znorder($fermat, $p)) == 0);
-                push @omega_primes, $v;
-            }
-            return;
-        }
-
-        # ------------------------------------------------------------------
-        # Recursive case j > 1: choose one prime factor and recurse.
-        # ------------------------------------------------------------------
-        my $lambda = $args{lambda};
-
-        for (my ($p, $r, $L) = ($lo) ; $p <= $hi ; $p = $r) {
-            $r = Math::Prime::Util::next_prime($p);
-            next if ($fermat and $fermat % $p == 0);
-            next if ($strong and !_strong_fermat_check($p, $fermat, $args{k_exp}, $args{congr}));
-
-            my $z;
-            if ($fermat) {
-                $z = ($znorder{$p} //= Math::Prime::Util::znorder($fermat, $p));
-                next unless Math::Prime::Util::gcd($m, $z) == 1;
-                $L = Math::Prime::Util::lcm($lambda, $z);
-            }
-
-            # Iterate over prime powers of p: p, p^2, p^3, ...
-            for (my ($pk, $v) = ($p, $m * $p) ; $v - 1 < $B ; ($pk, $v) = ($pk * $p, $v * $p)) {
-
-                # For p^e with e >= 2, verify the Fermat order condition
-                # extends to the higher power before recursing.
-                last if ($fermat and $pk > $p and Math::Prime::Util::powmod($fermat, $z, $pk) != 1);
-
-                if ($v * $r - 1 < $B) {
-                    $generator->($v, $r, $j - 1, %args, (defined $L ? (lambda => $L) : ()));
-                }
-            }
-        }
-    };
-
-    # ------------------------------------------------------------------
-    # Kick off the generator.
-    # ------------------------------------------------------------------
-    if ($strong) {
-
-        # Case where base^d ≡ 1 (mod p), d = odd part of p-1.
-        $generator->(1, 2, $k, lambda => 1, k_exp => 0, congr => 1);
-
-        # Cases where base^(d·2^v) ≡ -1 (mod p), for v = 0 .. floor(log2 B).
-        for my $v (0 .. Math::Prime::Util::logint($B, 2)) {
-            $generator->(1, 2, $k, lambda => 1, k_exp => $v, congr => -1);
-        }
-    }
-    else {
-        $generator->(1, 2, $k, ($fermat ? (lambda => 1) : ()));
-    }
-
-    undef %znorder;
-    undef $generator;    # break circular reference
-
-    @omega_primes = sort { $a <=> $b } @omega_primes;
-
-    $fermat
-      ? [List::Util::uniq(@omega_primes)]
-      : \@omega_primes;
-}
-
-# =============================================================================
-# Sieve for k-omega (Fermat) primes using GMP big-integer arithmetic.
-# Used when $to does not fit in an unsigned long.
-#
-# Design notes on GMPz allocation strategy
-# -----------------------------------------
-# * $su / $sv are scratch variables captured by the closure and reused across
-#   every j==1 base-case call.  This is safe because j==1 never recurses.
-# * The j>1 recursive case allocates its own per-frame $lv / $lu / $lcm so
-#   that recursive frames do not alias each other's loop variables.
-# * $lcm is passed to the recursive call by reference (no copy).  The callee
-#   returns before the caller overwrites $lcm for the next prime, so there is
-#   no aliasing hazard in single-threaded Perl.
+# Sieve for k-omega (Fermat / strong Fermat) primes using GMP + native j==1
+# progression arithmetic, generating primes on-demand via next_prime.
 # =============================================================================
 sub _sieve_omega_gmp {
     my ($from, $to, $k, $fermat, $strong) = @_;
@@ -37611,179 +37484,408 @@ sub _sieve_omega_gmp {
     my $A = Math::GMPz::Rmpz_init_set($from);
     my $B = Math::GMPz::Rmpz_init_set($to);
 
-    # Raise A to at least the k-th primorial.
+    # Raise A to at least the k-th primorial (and >= 4 / >= 9 for Fermat / strong).
     {
         my $primorial = _cached_pn_primorial($k);
-        if (Math::GMPz::Rmpz_cmp($primorial, $A) > 0) {
-            Math::GMPz::Rmpz_set($A, $primorial);
+        Math::GMPz::Rmpz_set($A, $primorial) if Math::GMPz::Rmpz_cmp($primorial, $A) > 0;
+        if ($fermat) {
+            my $min_psp = $strong ? 9 : 4;
+            Math::GMPz::Rmpz_set_ui($A, $min_psp) if Math::GMPz::Rmpz_cmp_ui($A, $min_psp) < 0;
         }
     }
     return [] if Math::GMPz::Rmpz_cmp($A, $B) > 0;
 
-    # Closure-captured scratch variables (j==1 base case only; never aliased
-    # by recursive j>1 frames).
-    my $su = Math::GMPz::Rmpz_init();
-    my $sv = Math::GMPz::Rmpz_init();
-    my $sw = Math::GMPz::Rmpz_init_set_ui($fermat // 0);    # Fermat base
+    # Non-recursive scratch variables (used only before recursion or in j==1 / forced completion).
+    my $su    = Math::GMPz::Rmpz_init();
+    my $sv    = Math::GMPz::Rmpz_init();
+    my $st    = Math::GMPz::Rmpz_init();
+    my $sstep = Math::GMPz::Rmpz_init();
+    my $sw    = Math::GMPz::Rmpz_init();
+
+    my ($fermat_val, $base_log2) = (0, 0);
+    if ($fermat) {
+        Math::GMPz::Rmpz_set_str($sw, "$fermat", 10);
+        $fermat_val =
+            Math::GMPz::Rmpz_fits_ulong_p($sw)
+          ? Math::GMPz::Rmpz_get_ui($sw)
+          : Math::GMPz::Rmpz_get_str($sw, 10);
+        $base_log2 = Math::GMPz::Rmpz_sizeinbase($sw, 2) - 1;
+    }
 
     my @omega_primes;
-    my %seen;                                               # dedup guard (used only when $fermat is set)
-    my %znorder;                                            # memoised multiplicative orders: p -> ord_{p}(fermat)
+    my %znorder;    # memoised multiplicative orders: p -> ord_{p}(fermat)
 
-    # Hoist dispatch outside the closure.
     my $next_prime =
       HAS_PRIME_UTIL
       ? \&Math::Prime::Util::next_prime
       : \&Math::Prime::Util::GMP::next_prime;
+
+    my $is_prime_fn =
+      HAS_PRIME_UTIL
+      ? \&Math::Prime::Util::is_prime
+      : \&Math::Prime::Util::GMP::is_prime;
 
     my $znorder_fn =
       HAS_PRIME_UTIL
       ? \&Math::Prime::Util::znorder
       : \&Math::Prime::Util::GMP::znorder;
 
-    my $is_prime_power_fn =
-      HAS_PRIME_UTIL
-      ? \&Math::Prime::Util::is_prime_power
-      : \&Math::Prime::Util::GMP::is_prime_power;
-
-    my $gcd_fn =
-      HAS_PRIME_UTIL
-      ? \&Math::Prime::Util::gcd
-      : \&Math::Prime::Util::GMP::gcd;
-
     my $powmod_fn =
       HAS_PRIME_UTIL
       ? \&Math::Prime::Util::powmod
       : \&Math::Prime::Util::GMP::powmod;
 
+    my $record_val = sub {
+        my ($z) = @_;
+        my $val =
+            Math::GMPz::Rmpz_fits_ulong_p($z)
+          ? Math::GMPz::Rmpz_get_ui($z)
+          : Math::GMPz::Rmpz_init_set($z);
+        push @omega_primes, $val;
+    };
+
     my $generator;
     $generator = sub {
         my ($m, $lo, $j, %args) = @_;
 
-        # hi = floor( floor(B / m)^(1/j) )
+        # hi = floor( floor(B / m)^(1/j) ); for k==1 Fermat, n = p^e (e >= 2) => p <= sqrt(B).
         Math::GMPz::Rmpz_tdiv_q($su, $B, $m);
-        Math::GMPz::Rmpz_root($su, $su, $j);
+        if ($fermat and $k == 1) {
+            Math::GMPz::Rmpz_sqrt($su, $su);
+        }
+        elsif ($j > 1) {
+            Math::GMPz::Rmpz_root($su, $su, $j);
+        }
         Math::GMPz::Rmpz_fits_ulong_p($su) || die "Too large value!";
         my $hi = Math::GMPz::Rmpz_get_ui($su);
 
         return if $lo > $hi;
 
         # ------------------------------------------------------------------
-        # Base case j == 1: choose the final prime factor.
+        # Base case j == 1: choose the final prime (power) factor.
         # ------------------------------------------------------------------
         if ($j == 1) {
             my $L = $args{lambda};
 
             # Fast path: no Fermat filter, or lambda == 1.
             if (!$fermat or Math::GMPz::Rmpz_cmp_ui($L, 1) == 0) {
-
                 for (my $p = $next_prime->($lo - 1) ; $p <= $hi ; $p = $next_prime->($p)) {
-                    next if ($fermat and $fermat % $p == 0);
-                    next if ($strong and !_strong_fermat_check($p, $fermat, $args{k_exp}, $args{congr}));
+                    if ($fermat) {
+                        next if Math::GMPz::Rmpz_divisible_ui_p($sw, $p);
+                        my $bp = Math::GMPz::Rmpz_fdiv_ui($sw, $p);
+                        next if ($strong and !_strong_fermat_check($p, $bp, $args{k_exp}, $args{congr}));
 
-                    # Starting value: p^2 when (fermat && m==1), else m*p.
-                    if ($fermat and Math::GMPz::Rmpz_cmp_ui($m, 1) == 0) {
-                        Math::GMPz::Rmpz_set_ui($sv, $p);
+                        if ($k == 1) {
+
+                            # For n = p^e (e >= 2), p must be a base-b Wieferich prime.
+                            Math::GMPz::Rmpz_set_ui($su, $p);
+                            Math::GMPz::Rmpz_mul_ui($su, $su, $p);
+                            Math::GMPz::Rmpz_powm_ui($sv, $sw, $p - 1, $su);
+                            next unless Math::GMPz::Rmpz_cmp_ui($sv, 1) == 0;
+                            Math::GMPz::Rmpz_set_ui($sv, $p);
+                        }
+                        else {
+                            Math::GMPz::Rmpz_set($sv, $m);
+                        }
                     }
                     else {
                         Math::GMPz::Rmpz_set($sv, $m);
                     }
 
                     for (Math::GMPz::Rmpz_mul_ui($sv, $sv, $p) ; Math::GMPz::Rmpz_cmp($sv, $B) <= 0 ; Math::GMPz::Rmpz_mul_ui($sv, $sv, $p)) {
-                        next unless Math::GMPz::Rmpz_cmp($sv, $A) >= 0;
-
                         if ($fermat) {
-
-                            # Check: base^(v-1) ≡ 1 (mod v)
                             Math::GMPz::Rmpz_sub_ui($su, $sv, 1);
                             Math::GMPz::Rmpz_powm($su, $sw, $su, $sv);
                             last unless Math::GMPz::Rmpz_cmp_ui($su, 1) == 0;
                         }
-
-                        my $val =
-                            Math::GMPz::Rmpz_fits_ulong_p($sv)
-                          ? Math::GMPz::Rmpz_get_ui($sv)
-                          : Math::GMPz::Rmpz_init_set($sv);
-
-                        push @omega_primes, $val
-                          unless $fermat && $seen{$val}++;
+                        $record_val->($sv) if Math::GMPz::Rmpz_cmp($sv, $A) >= 0;
                     }
                 }
                 return;
             }
 
-            # Fermat path with lambda > 1: candidates satisfy
-            # p ≡ m^{-1} (mod lambda).
-            Math::GMPz::Rmpz_invert($sv, $m, $L);
-            return if Math::GMPz::Rmpz_cmp_ui($sv, $hi) > 0;
+            # Fermat path with lambda > 1 (here k >= 2, m > 1, and every p >= lo is odd and coprime to m).
+            # 1. Handle prime powers p^e (e >= 2) via Wieferich primes p <= sqrt(hi).
+            my $hi_sqrt = int(sqrt($hi));
+            if ($lo <= $hi_sqrt) {
+                for (my $p = $next_prime->($lo - 1) ; $p <= $hi_sqrt ; $p = $next_prime->($p)) {
+                    next if Math::GMPz::Rmpz_divisible_ui_p($sw, $p);
+                    my $bp = Math::GMPz::Rmpz_fdiv_ui($sw, $p);
+                    next if ($strong and !_strong_fermat_check($p, $bp, $args{k_exp}, $args{congr}));
 
-            Math::GMPz::Rmpz_fits_ulong_p($L)  || die "Too large value!";
-            Math::GMPz::Rmpz_fits_ulong_p($sv) || die "Too large value!";
-            my $step = Math::GMPz::Rmpz_get_ui($L);
-            my $t    = Math::GMPz::Rmpz_get_ui($sv);
-            return if $t > $hi;
-            $t += $step while $t < $lo;
-            return if $t > $hi;
+                    # Necessary condition for all e >= 1: b^(m*p - 1) ≡ 1 (mod p).
+                    Math::GMPz::Rmpz_mul_ui($su, $m, $p);
+                    Math::GMPz::Rmpz_sub_ui($su, $su, 1);
+                    my $exp_mod = Math::GMPz::Rmpz_fdiv_ui($su, $p - 1);
+                    next unless $powmod_fn->($bp, $exp_mod, $p) == 1;
 
-            for (my $p = $t ; $p <= $hi ; $p += $step) {
-                next
-                  unless $is_prime_power_fn->($p)
-                  && Math::GMPz::Rmpz_gcd_ui($Math::GMPz::NULL, $m, $p) == 1
-                  && $gcd_fn->($fermat, $p) == 1;
-                next if ($strong and !_strong_fermat_check($p, $fermat, $args{k_exp}, $args{congr}));
+                    # Test p^e for e >= 2: break only when monotonic b^(p-1) ≡ 1 (mod p^e) fails.
+                    Math::GMPz::Rmpz_set_ui($st, $p);
+                    Math::GMPz::Rmpz_mul_ui($sv, $m, $p);
+                    for (Math::GMPz::Rmpz_mul_ui($st, $st, $p), Math::GMPz::Rmpz_mul_ui($sv, $sv, $p) ;
+                         Math::GMPz::Rmpz_cmp($sv, $B) <= 0 ;
+                         Math::GMPz::Rmpz_mul_ui($st, $st, $p), Math::GMPz::Rmpz_mul_ui($sv, $sv, $p)) {
+                        Math::GMPz::Rmpz_powm_ui($su, $sw, $p - 1, $st);
+                        last unless Math::GMPz::Rmpz_cmp_ui($su, 1) == 0;
 
-                Math::GMPz::Rmpz_mul_ui($sv, $m, $p);
-
-                if ($k == 1 and _is_prob_prime($p) and Math::GMPz::Rmpz_cmp_ui($m, 1) == 0) {
-
-                    # Single-prime case handled by outer k==1 logic; skip.
-                }
-                elsif (Math::GMPz::Rmpz_cmp($sv, $A) >= 0) {
-                    Math::GMPz::Rmpz_sub_ui($su, $sv, 1);
-                    my $z = ($znorder{$p} //= $znorder_fn->($fermat, $p));
-                    if (Math::GMPz::Rmpz_divisible_ui_p($su, $z)) {
-                        my $val =
-                            Math::GMPz::Rmpz_fits_ulong_p($sv)
-                          ? Math::GMPz::Rmpz_get_ui($sv)
-                          : Math::GMPz::Rmpz_init_set($sv);
-                        push @omega_primes, $val unless $seen{$val}++;
+                        if (Math::GMPz::Rmpz_cmp($sv, $A) >= 0) {
+                            Math::GMPz::Rmpz_sub_ui($su, $sv, 1);
+                            $record_val->($sv) if Math::GMPz::Rmpz_divisible_p($su, $L);
+                        }
                     }
+                }
+            }
+
+            # 2. Primes p in [lo, hi] satisfy p ≡ m^{-1} (mod lambda) and p | (b^(m-1) - 1).
+            if (Math::GMPz::Rmpz_cmp($A, $m) > 0) {
+                Math::GMPz::Rmpz_cdiv_q($su, $A, $m);
+                if (Math::GMPz::Rmpz_fits_ulong_p($su)) {
+                    my $min_p = Math::GMPz::Rmpz_get_ui($su);
+                    $lo = $min_p if $min_p > $lo;
+                    return if $lo > $hi;
+                }
+            }
+
+            my $m1      = $args{m1};
+            my $m1_fits = Math::GMPz::Rmpz_fits_ulong_p($m1);
+            my $m1_ui   = $m1_fits                                  ? Math::GMPz::Rmpz_get_ui($m1) : 0;
+            my $b_small = ($m1_fits && ($m1_ui * $base_log2) <= 64) ? 1                            : 0;
+
+            # Clamp hi using p | (b^(m-1) - 1) when b^(m-1) fits in ~64 bits.
+            if ($b_small) {
+                Math::GMPz::Rmpz_pow_ui($su, $sw, $m1_ui);
+                Math::GMPz::Rmpz_sub_ui($su, $su, 1);
+                if (Math::GMPz::Rmpz_cmp_ui($su, $hi) < 0) {
+                    Math::GMPz::Rmpz_fits_ulong_p($su) || die "Too large value!";
+                    $hi = Math::GMPz::Rmpz_get_ui($su);
+                    return if $lo > $hi;
+                }
+            }
+
+            Math::GMPz::Rmpz_invert($st, $m, $L) or return;
+
+            # p is odd: if L is odd, enforce odd residue and double the step.
+            if (Math::GMPz::Rmpz_tstbit($L, 0)) {
+                Math::GMPz::Rmpz_add($st, $st, $L) if !Math::GMPz::Rmpz_tstbit($st, 0);
+                Math::GMPz::Rmpz_mul_2exp($sstep, $L, 1);
+            }
+            else {
+                Math::GMPz::Rmpz_set($sstep, $L);
+            }
+
+            return if Math::GMPz::Rmpz_cmp_ui($st, $hi) > 0;
+            if (Math::GMPz::Rmpz_cmp_ui($st, $lo) < 0) {
+                Math::GMPz::Rmpz_ui_sub($su, $lo, $st);
+                Math::GMPz::Rmpz_cdiv_q($su, $su, $sstep);
+                Math::GMPz::Rmpz_addmul($st, $su, $sstep);
+                return if Math::GMPz::Rmpz_cmp_ui($st, $hi) > 0;
+            }
+
+            # When b^(m-1) - 1 is small and the progression has >= 64 steps, factor it directly.
+            if ($b_small) {
+                Math::GMPz::Rmpz_ui_sub($su, $hi, $st);
+                Math::GMPz::Rmpz_fdiv_q($su, $su, $sstep);
+                if (Math::GMPz::Rmpz_fits_ulong_p($su) && Math::GMPz::Rmpz_get_ui($su) >= 64) {
+                    Math::GMPz::Rmpz_pow_ui($su, $sw, $m1_ui);
+                    Math::GMPz::Rmpz_sub_ui($su, $su, 1);
+
+                    my $val_str =
+                        Math::GMPz::Rmpz_fits_ulong_p($su)
+                      ? Math::GMPz::Rmpz_get_ui($su)
+                      : Math::GMPz::Rmpz_get_str($su, 10);
+
+                    for my $pp (_factor_exp($val_str)) {
+                        Math::GMPz::Rmpz_set_str($sv, $pp->[0], 10);
+                        next unless Math::GMPz::Rmpz_fits_ulong_p($sv);
+                        my $p = Math::GMPz::Rmpz_get_ui($sv);
+                        next if $p > $hi || Math::GMPz::Rmpz_cmp($sv, $st) < 0;
+                        Math::GMPz::Rmpz_sub($sv, $sv, $st);
+                        next unless Math::GMPz::Rmpz_divisible_p($sv, $sstep);
+                        next if Math::GMPz::Rmpz_divisible_ui_p($sw, $p);
+                        my $bp = Math::GMPz::Rmpz_fdiv_ui($sw, $p);
+                        next if ($strong and !_strong_fermat_check($p, $bp, $args{k_exp}, $args{congr}));
+                        Math::GMPz::Rmpz_mul_ui($sv, $m, $p);
+                        $record_val->($sv);
+                    }
+                    return;
+                }
+            }
+
+            # Hot native unsigned-long progression walk (>2x faster than GMP loop).
+            if ($m1_fits && Math::GMPz::Rmpz_fits_ulong_p($sstep) && Math::GMPz::Rmpz_fits_ulong_p($st)) {
+                my $t    = Math::GMPz::Rmpz_get_ui($st);
+                my $step = Math::GMPz::Rmpz_get_ui($sstep);
+                for (my $p = $t ; $p <= $hi ; $p += $step) {
+                    next unless $is_prime_fn->($p);
+                    my $bp = Math::GMPz::Rmpz_fdiv_ui($sw, $p);
+                    next if $bp == 0;
+                    next unless $powmod_fn->($bp, $m1_ui, $p) == 1;
+                    next if ($strong and !_strong_fermat_check($p, $bp, $args{k_exp}, $args{congr}));
+                    Math::GMPz::Rmpz_mul_ui($sv, $m, $p);
+                    $record_val->($sv);
+                }
+                return;
+            }
+
+            # Arbitrary-precision GMP progression fallback.
+            for (; Math::GMPz::Rmpz_cmp_ui($st, $hi) <= 0 ; Math::GMPz::Rmpz_add($st, $st, $sstep)) {
+                my $p = Math::GMPz::Rmpz_get_ui($st);
+                $is_prime_fn->($p) || next;
+                my $bp = Math::GMPz::Rmpz_fdiv_ui($sw, $p);
+                next if ($bp == 0);
+                Math::GMPz::Rmpz_powm($su, $sw, $m1, $st);
+                if (Math::GMPz::Rmpz_cmp_ui($su, 1) == 0
+                    and (!$strong || _strong_fermat_check($p, $bp, $args{k_exp}, $args{congr}))) {
+                    Math::GMPz::Rmpz_mul_ui($sv, $m, $p);
+                    $record_val->($sv);
                 }
             }
             return;
         }
 
         # ------------------------------------------------------------------
-        # Recursive case j > 1: choose one prime factor and recurse.
-        # Per-frame GMPz objects prevent aliasing across recursive calls.
+        # Recursive case j > 1: prune, optionally force-complete, and recurse.
         # ------------------------------------------------------------------
+        $lo = $next_prime->($lo - 1);
+        return if $lo > $hi;
+
         my $lambda = $args{lambda};
-        my $lv     = Math::GMPz::Rmpz_init();    # m * p^e  (loop variable)
-        my ($lu, $lcm);
+
+        # Congruence pruning & forced cofactor factoring when L > 1.
+        if ($fermat and Math::GMPz::Rmpz_cmp_ui($lambda, 1) > 0) {
+            Math::GMPz::Rmpz_tdiv_q($su, $B, $m);    # qmax = floor(B / m)
+            Math::GMPz::Rmpz_invert($st, $m, $lambda) or return;
+
+            # qmin = max(lo^j, ceil(A / m))
+            Math::GMPz::Rmpz_ui_pow_ui($sv, $lo, $j);
+            if (Math::GMPz::Rmpz_cmp($A, $m) > 0) {
+                Math::GMPz::Rmpz_cdiv_q($sstep, $A, $m);
+                Math::GMPz::Rmpz_set($sv, $sstep) if Math::GMPz::Rmpz_cmp($sstep, $sv) > 0;
+            }
+
+            if ($lo >= 3 and Math::GMPz::Rmpz_tstbit($lambda, 0)) {
+                Math::GMPz::Rmpz_add($st, $st, $lambda) if !Math::GMPz::Rmpz_tstbit($st, 0);
+                Math::GMPz::Rmpz_mul_2exp($sstep, $lambda, 1);
+            }
+            else {
+                Math::GMPz::Rmpz_set($sstep, $lambda);
+            }
+
+            if (Math::GMPz::Rmpz_cmp($st, $sv) < 0) {
+                Math::GMPz::Rmpz_sub($sv, $sv, $st);
+                Math::GMPz::Rmpz_cdiv_q($sv, $sv, $sstep);
+                Math::GMPz::Rmpz_addmul($st, $sv, $sstep);
+            }
+            return if Math::GMPz::Rmpz_cmp($st, $su) > 0;
+
+            # Force-factor remaining cofactors when qmax <= 64 bits and candidate count is small.
+            if (Math::GMPz::Rmpz_sizeinbase($su, 2) <= 64) {
+                Math::GMPz::Rmpz_sub($sv, $su, $st);
+                Math::GMPz::Rmpz_fdiv_q($sv, $sv, $sstep);
+                if (Math::GMPz::Rmpz_fits_ulong_p($sv)) {
+                    my $cands      = Math::GMPz::Rmpz_get_ui($sv) + 1;
+                    my $est_primes = $hi > $lo ? ($hi / log($hi) - $lo / log($lo > 2 ? $lo : 3)) : 1;
+                    $est_primes = 1 if $est_primes < 1;
+                    my $thr = 0.75 * $est_primes;
+                    $thr = 16 if $thr < 16;
+
+                    if ($cands <= $thr) {
+                        my $qmax = Math::GMPz::Rmpz_init_set($su);
+                        my $cand = Math::GMPz::Rmpz_init_set($st);
+                        my $step = Math::GMPz::Rmpz_init_set($sstep);
+
+                        while (Math::GMPz::Rmpz_cmp($cand, $qmax) <= 0) {
+                            my $q_val =
+                                Math::GMPz::Rmpz_fits_ulong_p($cand)
+                              ? Math::GMPz::Rmpz_get_ui($cand)
+                              : Math::GMPz::Rmpz_get_str($cand, 10);
+
+                            if (!HAS_PRIME_UTIL || Math::Prime::Util::is_rough($q_val, $lo)) {
+                                my @factors = _factor_exp($q_val);
+                                if (@factors == $j) {
+                                    Math::GMPz::Rmpz_set_str($su, "$factors[0][0]", 10);
+                                    if (Math::GMPz::Rmpz_cmp_ui($su, $lo) >= 0) {
+                                        Math::GMPz::Rmpz_mul($st, $m, $cand);    # candidate n
+                                        if (Math::GMPz::Rmpz_cmp($st, $A) >= 0) {
+                                            Math::GMPz::Rmpz_sub_ui($sstep, $st, 1);    # n - 1
+                                            my $ok = 1;
+                                            for my $pe (@factors) {
+                                                my ($pf, $e) = @$pe;
+                                                Math::GMPz::Rmpz_set_str($su, "$pf", 10);
+                                                if (Math::GMPz::Rmpz_divisible_p($sw, $su)) {
+                                                    $ok = 0;
+                                                    last;
+                                                }
+                                                if ($strong && !_strong_fermat_check_mpz($su, $sw, $args{k_exp}, $args{congr})) {
+                                                    $ok = 0;
+                                                    last;
+                                                }
+                                                Math::GMPz::Rmpz_pow_ui($sv, $su, $e);
+                                                Math::GMPz::Rmpz_powm($su, $sw, $sstep, $sv);
+                                                if (Math::GMPz::Rmpz_cmp_ui($su, 1) != 0) {
+                                                    $ok = 0;
+                                                    last;
+                                                }
+                                            }
+                                            $record_val->($st) if $ok;
+                                        }
+                                    }
+                                }
+                            }
+                            Math::GMPz::Rmpz_add($cand, $cand, $step);
+                        }
+                        return;
+                    }
+                }
+            }
+        }
+
+        my $lv  = Math::GMPz::Rmpz_init();    # m * p^e (per-frame loop variable)
+        my $lim = Math::GMPz::Rmpz_init();    # floor(B / r^(j-1)) (per-frame loop bound)
+        my ($lu, $lcm, $m1);
         if ($fermat) {
-            $lu  = Math::GMPz::Rmpz_init();      # p^e  (for Fermat power check)
+            $lu  = Math::GMPz::Rmpz_init();
             $lcm = Math::GMPz::Rmpz_init();
+            $m1  = Math::GMPz::Rmpz_init();
         }
 
         for (my ($p, $r) = ($lo) ; $p <= $hi ; $p = $r) {
             $r = $next_prime->($p);
-            next if ($fermat and $fermat % $p == 0);
-            next if ($strong and !_strong_fermat_check($p, $fermat, $args{k_exp}, $args{congr}));
 
             my $z;
             if ($fermat) {
-                Math::GMPz::Rmpz_set_ui($lu, $p);
-                $z = ($znorder{$p} //= $znorder_fn->($fermat, $p));
+                next if Math::GMPz::Rmpz_divisible_ui_p($sw, $p);
+                my $bp = Math::GMPz::Rmpz_fdiv_ui($sw, $p);
+                next if ($strong and !_strong_fermat_check($p, $bp, $args{k_exp}, $args{congr}));
+
+                $z = ($znorder{$p} //= $znorder_fn->($bp, $p));
+                next if Math::GMPz::Rmpz_cmp_ui($B, $z) <= 0;
                 next unless Math::GMPz::Rmpz_gcd_ui($Math::GMPz::NULL, $m, $z) == 1;
                 Math::GMPz::Rmpz_lcm_ui($lcm, $lambda, $z);
+                next if Math::GMPz::Rmpz_cmp($lcm, $B) >= 0;
+                Math::GMPz::Rmpz_set_ui($lu, $p);
             }
 
-            for (Math::GMPz::Rmpz_mul_ui($lv, $m, $p) ; Math::GMPz::Rmpz_cmp($lv, $B) <= 0 ; Math::GMPz::Rmpz_mul_ui($lv, $lv, $p)) {
-                $generator->($lv, $r, $j - 1, %args, (defined $lcm ? (lambda => $lcm) : ()),);
+            # Upper bound on lv = m * p^e so that lv * r^(j-1) <= B.
+            if ($r <= 4294967295) {
+                Math::GMPz::Rmpz_ui_pow_ui($lim, $r, $j - 1);
+            }
+            else {
+                Math::GMPz::Rmpz_set_str($lim, "$r", 10);
+                Math::GMPz::Rmpz_pow_ui($lim, $lim, $j - 1);
+            }
+            Math::GMPz::Rmpz_tdiv_q($lim, $B, $lim);
 
+            for (Math::GMPz::Rmpz_mul_ui($lv, $m, $p) ; Math::GMPz::Rmpz_cmp($lv, $lim) <= 0 ; Math::GMPz::Rmpz_mul_ui($lv, $lv, $p)) {
                 if ($fermat) {
+                    Math::GMPz::Rmpz_sub_ui($m1, $lv, 1) if $j == 2;
+                    $generator->($lv, $r, $j - 1, %args, lambda => $lcm, ($j == 2 ? (m1 => $m1) : ()));
                     Math::GMPz::Rmpz_mul_ui($lu, $lu, $p);
-                    last unless $powmod_fn->($fermat, $z, $lu) == 1;
+                    Math::GMPz::Rmpz_powm_ui($sv, $sw, $z, $lu);
+                    last unless Math::GMPz::Rmpz_cmp_ui($sv, 1) == 0;
+                }
+                else {
+                    $generator->($lv, $r, $j - 1, %args);
                 }
             }
         }
@@ -37794,14 +37896,18 @@ sub _sieve_omega_gmp {
     # ------------------------------------------------------------------
     if ($strong) {
         $generator->(
-                     Math::GMPz::Rmpz_init_set_ui(1), 2, $k,
+                     Math::GMPz::Rmpz_init_set_ui(1), 3, $k,
                      lambda => Math::GMPz::Rmpz_init_set_ui(1),
                      k_exp  => 0,
                      congr  => 1,
                     );
-        for my $v (0 .. Math::Prime::Util::GMP::logint($B, 2)) {
+
+        # All k primes must satisfy p > 2^(v+1), so 2^((v+1)*k) < B.
+        my $max_v = int((Math::GMPz::Rmpz_sizeinbase($B, 2) - 1) / $k) - 1;
+        for my $v (0 .. $max_v) {
+            my $start_lo = ($v < 30) ? ((1 << ($v + 1)) + 1) : 3;
             $generator->(
-                         Math::GMPz::Rmpz_init_set_ui(1), 2, $k,
+                         Math::GMPz::Rmpz_init_set_ui(1), $start_lo, $k,
                          lambda => Math::GMPz::Rmpz_init_set_ui(1),
                          k_exp  => $v,
                          congr  => -1,
@@ -37809,7 +37915,7 @@ sub _sieve_omega_gmp {
         }
     }
     else {
-        $generator->(Math::GMPz::Rmpz_init_set_ui(1), 2, $k, ($fermat ? (lambda => Math::GMPz::Rmpz_init_set_ui(1)) : ()),);
+        $generator->(Math::GMPz::Rmpz_init_set_ui(1), 2, $k, ($fermat ? (lambda => Math::GMPz::Rmpz_init_set_ui(1)) : ()));
     }
 
     undef %znorder;
@@ -37821,14 +37927,6 @@ sub _sieve_omega_gmp {
 
 # =============================================================================
 # Main entry point: sieve for k-omega primes in the interval [$from, $to].
-#
-# Strategy selection:
-#   (a) Trivial base cases.
-#   (b) Math::Prime::Util::prime_powers  — k==1, no Fermat, ulong range.
-#   (c) _sieve_small_range               — |B-A| < B^(1/(k+1)).
-#   (d) Math::Prime::Util::omega_primes  — no Fermat, ulong range.
-#   (e) _sieve_omega_ulong               — Fermat, ulong range.
-#   (f) _sieve_omega_gmp                 — any, bignum range.
 # =============================================================================
 sub _sieve_omega_primes {
     my ($from, $to, $k, %opt) = @_;
@@ -37836,26 +37934,19 @@ sub _sieve_omega_primes {
     my $fermat = $opt{fermat};
     my $strong = $opt{strong};
 
-    # ------------------------------------------------------------------
     # 1. Base cases
-    # ------------------------------------------------------------------
     return []  if $fermat and $k < 1;
     return [1] if $k == 0 and $to >= 1 and $from <= 1;
     return []  if $k == 0;
 
-    # Computed once; used by both the fast path and the dispatch below.
-    my $fits_ulong = Math::GMPz::Rmpz_fits_ulong_p($to);
+    my $fits_ulong = (Math::GMPz::Rmpz_fits_ulong_p($from) && Math::GMPz::Rmpz_fits_ulong_p($to)) ? 1 : 0;
 
-    # ------------------------------------------------------------------
     # 2. Fast path: prime powers via Math::Prime::Util
-    # ------------------------------------------------------------------
     if (HAS_PRIME_UTIL and $k == 1 and !$fermat and $fits_ulong) {
-        return scalar Math::Prime::Util::prime_powers(Math::GMPz::Rmpz_get_ui($from), Math::GMPz::Rmpz_get_ui($to),);
+        return scalar Math::Prime::Util::prime_powers(Math::GMPz::Rmpz_get_ui($from), Math::GMPz::Rmpz_get_ui($to));
     }
 
-    # ------------------------------------------------------------------
     # 3. Small-range optimisation: brute-force when |B-A| < B^(1/(k+1))
-    # ------------------------------------------------------------------
     {
         state $dt = Math::GMPz::Rmpz_init_nobless();
         state $du = Math::GMPz::Rmpz_init_nobless();
@@ -37867,16 +37958,9 @@ sub _sieve_omega_primes {
         }
     }
 
-    # ------------------------------------------------------------------
-    # 4. Dispatch to the appropriate sieve
-    # ------------------------------------------------------------------
-    if (HAS_PRIME_UTIL and $fits_ulong) {
-        unless ($fermat) {
-
-            # Direct library call for the common case.
-            return Math::Prime::Util::omega_primes($k, Math::GMPz::Rmpz_get_ui($from), Math::GMPz::Rmpz_get_ui($to),);
-        }
-        return _sieve_omega_ulong($from, $to, $k, $fermat, $strong);
+    # 4. Fast library path for non-Fermat k-omega primes in unsigned-long range
+    if (HAS_PRIME_UTIL and !$fermat and $fits_ulong) {
+        return Math::Prime::Util::omega_primes($k, Math::GMPz::Rmpz_get_ui($from), Math::GMPz::Rmpz_get_ui($to));
     }
 
     return _sieve_omega_gmp($from, $to, $k, $fermat, $strong);
@@ -38172,26 +38256,6 @@ sub _almost_prime_small_range {
 }
 
 # =============================================================================
-# Helper: Arbitrary-precision Strong Fermat check for a prime Math::GMPz p_z.
-# =============================================================================
-sub _strong_fermat_check_mpz {
-    my ($p_z, $base_z, $k_exp, $congr) = @_;
-    state $t1 = Math::GMPz::Rmpz_init_nobless();
-    state $t2 = Math::GMPz::Rmpz_init_nobless();
-
-    Math::GMPz::Rmpz_sub_ui($t1, $p_z, 1);
-    my $val = Math::GMPz::Rmpz_scan1($t1, 0);
-    return 0 unless $val > $k_exp;
-
-    Math::GMPz::Rmpz_fdiv_q_2exp($t1, $t1, $val - $k_exp);
-    Math::GMPz::Rmpz_powm($t2, $base_z, $t1, $p_z);
-
-    return Math::GMPz::Rmpz_cmp_ui($t2, 1) == 0 if $congr == 1;
-    Math::GMPz::Rmpz_add_ui($t2, $t2, 1);
-    return Math::GMPz::Rmpz_cmp($t2, $p_z) == 0;
-}
-
-# =============================================================================
 # Specialized DFS + Cofactor-Factorization Sieve for Carmichael and
 # Lucas-Carmichael numbers with k distinct odd prime factors in [$from, $to].
 # =============================================================================
@@ -38302,11 +38366,11 @@ sub _sieve_carmichael_like {
 
         # Upper bound on next prime: p^rem <= qmax.
         Math::GMPz::Rmpz_root($T, $qmax, $rem);
-        my $hi_is_uv = (Math::GMPz::Rmpz_cmp_ui($T, MAX_UV_PRIME) <= 0) ? 1                           : 0;
-        my $hi_uv    = $hi_is_uv                                        ? Math::GMPz::Rmpz_get_ui($T) : MAX_UV_PRIME;
+        Math::GMPz::Rmpz_fits_ulong_p($T) || die "Too large value!";
+        my $hi_uv = Math::GMPz::Rmpz_get_ui($T);
 
         # Minimal product of $rem distinct primes >= $lo.
-        return if $hi_is_uv && $lo > $hi_uv;
+        return if $lo > $hi_uv;
 
         Math::GMPz::Rmpz_set_ui($qmin, $lo);
         my $np = $lo;
@@ -38345,9 +38409,9 @@ sub _sieve_carmichael_like {
 
             # Recompute loop bound hi from tightened qmax.
             Math::GMPz::Rmpz_root($T, $qmax, $rem);
-            $hi_is_uv = (Math::GMPz::Rmpz_cmp_ui($T, MAX_UV_PRIME) <= 0) ? 1                           : 0;
-            $hi_uv    = $hi_is_uv                                        ? Math::GMPz::Rmpz_get_ui($T) : MAX_UV_PRIME;
-            return if $hi_is_uv && $lo > $hi_uv;
+            Math::GMPz::Rmpz_fits_ulong_p($T) || die "Too large value!";
+            $hi_uv = Math::GMPz::Rmpz_get_ui($T);
+            return if $lo > $hi_uv;
 
             # Forced completion when few candidates remain in [qmin, qmax].
             if (Math::GMPz::Rmpz_fits_ulong_p($T2)) {
