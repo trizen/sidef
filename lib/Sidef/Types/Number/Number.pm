@@ -35,6 +35,13 @@ BEGIN {
     $SPECIAL_FACTORS = 1;                          # true to check for special factors in `_factor(n)`
 }
 
+# Tunning parameters for the generation of
+# Carmichael, Lucas-Carmichael and Fermat pseudoprimes
+state $FORCE_BITS  = 64;
+state $FORCE_COUNT = 16;
+state $FORCE_RATIO = 0.75;
+state $STEP_DIV    = 64;
+
 state $MONE = Math::GMPz::Rmpz_init_set_si(-1);
 state $ZERO = Math::GMPz::Rmpz_init_set_ui( 0);
 state $ONE  = Math::GMPz::Rmpz_init_set_ui( 1);
@@ -37648,10 +37655,10 @@ sub _sieve_omega_gmp {
 
             my $m1      = $args{m1};
             my $m1_fits = Math::GMPz::Rmpz_fits_ulong_p($m1);
-            my $m1_ui   = $m1_fits                                  ? Math::GMPz::Rmpz_get_ui($m1) : 0;
-            my $b_small = ($m1_fits && ($m1_ui * $base_log2) <= 64) ? 1                            : 0;
+            my $m1_ui   = $m1_fits                                           ? Math::GMPz::Rmpz_get_ui($m1) : 0;
+            my $b_small = ($m1_fits && ($m1_ui * $base_log2) <= $FORCE_BITS) ? 1                            : 0;
 
-            # Clamp hi using p | (b^(m-1) - 1) when b^(m-1) fits in ~64 bits.
+            # Clamp hi using p | (b^(m-1) - 1) when b^(m-1) is small.
             if ($b_small) {
                 Math::GMPz::Rmpz_pow_ui($su, $sw, $m1_ui);
                 Math::GMPz::Rmpz_sub_ui($su, $su, 1);
@@ -37681,11 +37688,11 @@ sub _sieve_omega_gmp {
                 return if Math::GMPz::Rmpz_cmp_ui($st, $hi) > 0;
             }
 
-            # When b^(m-1) - 1 is small and the progression has >= 64 steps, factor it directly.
+            # When b^(m-1) - 1 is small and the progression has many steps, factor it directly.
             if ($b_small) {
                 Math::GMPz::Rmpz_ui_sub($su, $hi, $st);
                 Math::GMPz::Rmpz_fdiv_q($su, $su, $sstep);
-                if (Math::GMPz::Rmpz_fits_ulong_p($su) && Math::GMPz::Rmpz_get_ui($su) >= 64) {
+                if (Math::GMPz::Rmpz_fits_ulong_p($su) && Math::GMPz::Rmpz_get_ui($su) >= $STEP_DIV) {
                     Math::GMPz::Rmpz_pow_ui($su, $sw, $m1_ui);
                     Math::GMPz::Rmpz_sub_ui($su, $su, 1);
 
@@ -37778,16 +37785,19 @@ sub _sieve_omega_gmp {
             }
             return if Math::GMPz::Rmpz_cmp($st, $su) > 0;
 
-            # Force-factor remaining cofactors when qmax <= 64 bits and candidate count is small.
-            if (Math::GMPz::Rmpz_sizeinbase($su, 2) <= 64) {
+            # Force-factor remaining cofactors when candidate count is small.
+            if (Math::GMPz::Rmpz_sizeinbase($su, 2) <= $FORCE_BITS) {
+
                 Math::GMPz::Rmpz_sub($sv, $su, $st);
                 Math::GMPz::Rmpz_fdiv_q($sv, $sv, $sstep);
+
                 if (Math::GMPz::Rmpz_fits_ulong_p($sv)) {
+
                     my $cands      = Math::GMPz::Rmpz_get_ui($sv) + 1;
-                    my $est_primes = $hi > $lo ? ($hi / log($hi) - $lo / log($lo > 2 ? $lo : 3)) : 1;
+                    my $est_primes = $hi > $lo ? ($hi / CORE::log($hi) - $lo / CORE::log($lo > 2 ? $lo : 3)) : 1;
                     $est_primes = 1 if $est_primes < 1;
-                    my $thr = 0.75 * $est_primes;
-                    $thr = 16 if $thr < 16;
+                    my $thr = $FORCE_RATIO * $est_primes;
+                    $thr = $FORCE_COUNT if $thr < $FORCE_COUNT;
 
                     if ($cands <= $thr) {
                         my $qmax = Math::GMPz::Rmpz_init_set($su);
@@ -38262,11 +38272,6 @@ sub _almost_prime_small_range {
 sub _sieve_carmichael_like {
     my ($from, $to, $k, $lucas_carmichael) = @_;
 
-    state $FORCE_BITS  = 128;
-    state $FORCE_COUNT = 16;
-    state $FORCE_RATIO = 0.75;
-    state $STEP_DIV    = 64;
-
     my $A = Math::GMPz::Rmpz_init_set($from);
     my $B = Math::GMPz::Rmpz_init_set($to);
     Math::GMPz::Rmpz_set_ui($A, 1) if Math::GMPz::Rmpz_cmp_ui($A, 1) < 0;
@@ -38681,11 +38686,6 @@ sub _sieve_carmichael_like {
 sub _almost_prime_gmp {
     my ($from, $to, $k, $fermat, $strong, $carmichael, $lucas_carmichael, $squarefree) = @_;
 
-    state $FORCE_BITS  = 128;
-    state $FORCE_COUNT = 16;
-    state $FORCE_RATIO = 0.75;
-    state $STEP_DIV    = 64;
-
     my $A = Math::GMPz::Rmpz_init_set($from);
     my $B = Math::GMPz::Rmpz_init_set($to);
 
@@ -39022,7 +39022,7 @@ sub _almost_prime_gmp {
             }
             return if Math::GMPz::Rmpz_cmp($st, $su) > 0;
 
-            # Force-factor remaining cofactors when qmax <= 64 bits and candidate count is small.
+            # Force-factor remaining cofactors when candidate count is small.
             if (Math::GMPz::Rmpz_sizeinbase($su, 2) <= $FORCE_BITS) {
                 Math::GMPz::Rmpz_sub($sv, $su, $st);
                 Math::GMPz::Rmpz_fdiv_q($sv, $sv, $sstep);
