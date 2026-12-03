@@ -37613,7 +37613,7 @@ sub _sieve_omega_gmp {
 
             # Fermat path with lambda > 1 (here k >= 2, m > 1, and every p >= lo is odd and coprime to m).
             # 1. Handle prime powers p^e (e >= 2) via Wieferich primes p <= sqrt(hi).
-            my $hi_sqrt = int(sqrt($hi));
+            my $hi_sqrt = Math::Prime::Util::GMP::sqrtint($hi);
             if ($lo <= $hi_sqrt) {
                 for (my $p = $next_prime->($lo - 1) ; $p <= $hi_sqrt ; $p = $next_prime->($p)) {
                     next if Math::GMPz::Rmpz_divisible_ui_p($sw, $p);
@@ -37913,9 +37913,9 @@ sub _sieve_omega_gmp {
                     );
 
         # All k primes must satisfy p > 2^(v+1), so 2^((v+1)*k) < B.
-        my $max_v = int((Math::GMPz::Rmpz_sizeinbase($B, 2) - 1) / $k) - 1;
+        my $max_v = Math::Prime::Util::GMP::divint(Math::GMPz::Rmpz_sizeinbase($B, 2) - 1, $k) - 1;
         for my $v (0 .. $max_v) {
-            my $start_lo = ($v < 30) ? ((1 << ($v + 1)) + 1) : 3;
+            my $start_lo = ($v < INTSIZE - 2) ? ((1 << ($v + 1)) + 1) : 3;
             $generator->(
                          Math::GMPz::Rmpz_init_set_ui(1), $start_lo, $k,
                          lambda => Math::GMPz::Rmpz_init_set_ui(1),
@@ -38432,7 +38432,7 @@ sub _sieve_carmichael_like {
                     if ($FORCE_RATIO > 0) {
                         my $hi_d  = Math::GMPz::Rmpz_get_d($T);
                         my $lo_d  = $lo;
-                        my $N_est = $hi_d > $lo_d ? ($hi_d / log($hi_d) - $lo_d / log($lo_d > 2 ? $lo_d : 3)) : 1;
+                        my $N_est = $hi_d > $lo_d ? ($hi_d / CORE::log($hi_d) - $lo_d / CORE::log($lo_d > 2 ? $lo_d : 3)) : 1;
                         $N_est = 1 if $N_est < 1;
                         my $by_cost = $FORCE_RATIO * $N_est;
                         $thr = $by_cost if $by_cost > $thr;
@@ -39029,7 +39029,7 @@ sub _almost_prime_gmp {
                 if (Math::GMPz::Rmpz_fits_ulong_p($sv)) {
 
                     my $cands      = Math::GMPz::Rmpz_get_ui($sv) + 1;
-                    my $est_primes = $hi > $lo ? ($hi / log($hi) - $lo / log($lo > 2 ? $lo : 3)) : 1;
+                    my $est_primes = $hi > $lo ? ($hi / CORE::log($hi) - $lo / CORE::log($lo > 2 ? $lo : 3)) : 1;
                     $est_primes = 1 if $est_primes < 1;
                     my $thr = $FORCE_RATIO * $est_primes;
                     $thr = $FORCE_COUNT if $thr < $FORCE_COUNT;
