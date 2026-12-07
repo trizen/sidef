@@ -35,13 +35,13 @@ my @tests = (
     ['precedence',        'say 1 + 2 * 3',  "say(1 + (2 * 3))\n"],
     ['left-associative',  'say 10 - 3 - 2', "say((10 - 3) - 2)\n"],
     ['grouping',          'say ((1 + 2) * 3)', "say((1 + 2) * 3)\n"],
-    ['unary minus and power', 'say (-2 ** 2, (-2) ** 2, 2 ** -2)', "say(-(2 ** 2), (-2) ** 2, 2 ** (-2))\n"],
-    ['unary operators',   'var x = 1; say (!x == 1, !(x == 1), -x * 2)', "var x = 1\nsay((!x) == 1, !(x == 1), (-x) * 2)\n"],
+    ['unary minus and power', 'say (-2 ** 2, (-2) ** 2, 2 ** -2)', "say((-(2 ** 2), (-2) ** 2, 2 ** (-2)))\n"],
+    ['unary operators',   'var x = 1; say (!x == 1, !(x == 1), -x * 2)', "var x = 1\nsay(((!x) == 1, !(x == 1), (-x) * 2))\n"],
     ['assignments',       'var (a, b) = (1, 2); a = b = 3; (a = 4) += 5; a += b *= 2',
      "var (a, b) = (1, 2)\na = (b = 3)\n(a = 4) += 5\n(a += b) *= 2\n"],
     ['declarations',      'var (a, b) = (1, 2); var c = a + b * 2; say c', "var (a, b) = (1, 2)\nvar c = (a + (b * 2))\nsay c\n"],
     ['logical operators', 'var (a, b, c) = (1, 2, 3); say (a and b or c, a and (b or c), a || b && c)',
-     "var (a, b, c) = (1, 2, 3)\nsay((a and b) or c, a and (b or c), a || (b && c))\n"],
+     "var (a, b, c) = (1, 2, 3)\nsay(((a and b) or c, a and (b or c), a || (b && c)))\n"],
 
     # Chained comparisons are written explicitly
     ['comparison chain',  'var (a, b) = (1, 2); say (a < b < 3)',   "var (a, b) = (1, 2)\nsay((a < b) && (b < 3))\n"],

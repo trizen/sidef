@@ -46,7 +46,7 @@ use Scalar::Util qw(refaddr);
 #   ==  !=  <=>  ~~  =~  !~ ...                              PREC_EQUALITY
 #   &&                                                       PREC_ANDAND
 #   ||  \\  (defined-or)                                     PREC_OROR
-#   :  ：  ⫶  (pair constructors)                            PREC_PAIR
+#   :  ：  ⫶  (pair constructors)                             PREC_PAIR
 #   ?:                                                       PREC_TERNARY     (right)
 #   =                                                        PREC_ASSIGN      (right)
 #   +=  -=  *=  :=  ||=  etc.                                PREC_ASSIGN      (left: `x += 1 *= 2` is `(x += 1) *= 2`)
@@ -164,7 +164,7 @@ my %OPENING_DELIMITERS = map {
 
 # Prefix operators that are applied on a parenthesized expression only, when it follows them:
 # `say (...)`, `defined (...)`, `@(...)`. Any method call that follows is applied on the result.
-my %PAREN_STYLE_UNARY = map { $_ => 1 } ('say', 'print', 'defined', '>', '>>', '+', '@', '@|');
+my %PAREN_STYLE_UNARY = map { $_ => 1 } ('+', '@', '@|');
 
 # Precedence of the argument of a prefix operator (the default is PREC_OPERAND)
 my %UNARY_ARG_PREC = (
