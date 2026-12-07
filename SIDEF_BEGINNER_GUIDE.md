@@ -2029,7 +2029,7 @@ The **REPL** (Read-Eval-Print Loop) reads a piece of code, evaluates it, prints 
 sidef               # start the REPL
 sidef -i            # same thing, with the explicit flag
 sidef -i lib.sf     # run lib.sf first, then continue interactively
-sidef -P 100 -i     # the usual options work too (here: 100 bits of precision)
+sidef -P 100 -i     # the usual options work too (here: 400 bits of precision)
 ```
 
 When the prompt `>` appears, type any Sidef code and press Enter. To leave, type `quit`, `exit` or `q`, or press `Ctrl+D` on an empty line.
