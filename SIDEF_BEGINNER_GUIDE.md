@@ -829,7 +829,7 @@ var greeting = <<-"END"
     END
 ```
 
-The `<<-` form removes the common indentation, so the text can be indented together with the code. A plain `<<END` (or `<<"END"`) interpolates variables, while `<<'END'` does not.
+The `<<-` form removes up to the closing terminator's indentation from each content line, so align the terminator with the indentation you want removed. A plain `<<END` (or `<<"END"`) interpolates variables, while `<<'END'` does not.
 
 ### Quote operators and delimiters
 
