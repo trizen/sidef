@@ -81,7 +81,7 @@ The guide uses standard arithmetic-function notation:
 - $\tau(n)=\sigma_0(n)$ — number of positive divisors; $\sigma_k(n)=\sum_{d\mid n} d^k$.
 - $\mu(n)$ — Möbius function; $M(x)=\sum_{n\le x} \mu(n)$.
 - $\omega(n)$ — number of distinct prime factors; $\Omega(n)$ — number counted with multiplicity.
-- `rad(n)` = $\prod_{p\mid n}p$; $v_p(n)$ — $p$-adic valuation.
+- $\\mathrm{rad}(n) = \prod_{p\mid n}p$; $v_p(n)$ — $p$-adic valuation.
 - $\Lambda(n)$ — von Mangoldt function; $\psi(x)=\sum_{n\le x}\Lambda(n)$ in analytic number theory. Sidef also has a *Dedekind psi arithmetic function* commonly written $\psi(n)$ (`psi(n)`); keep the two uses distinct in your notes.
 
 `tau(n)` as a number-theoretic function is the divisor-count function. `Num.tau` is a mathematical constant ($2\pi$); do not confuse the method/function with the constant.
@@ -433,7 +433,7 @@ The `factor_*` reducers are especially useful for defining multiplicative functi
 ```ruby
 say valuation(2**32, 2)   # 32
 say valuation(2**32, 4)   # 16
-say 720.valuation(3)       # 2
+say 720.valuation(3)      # 2
 ```
 
 The factorial valuation is available as `factorial_valuation(n,p)` and is governed by Legendre's formula:
@@ -539,7 +539,7 @@ The family includes `primes`, `primes_each`, `next_prime`, `prev_prime`, `next_p
 The prime-counting function is
 
 $$
-\pi(x)=\#\{p\le x:p\text{ prime}\}.
+\pi(x) = \left|\{p \in \mathbb{P} : p \leq x\}\right|
 $$
 
 Sidef provides `primepi` (also `pi` in function/method context, `prime_count`, and `count_primes`). It can count primes up to a bound or in an interval, using the documented argument form. `Num.pi` remains the constant $\pi$.
@@ -590,9 +590,9 @@ Sidef supplies `divisors`, `divisors_each`, `divisors_map`, `divisors_sum`, `div
 say 36.divisors
 say 36.tau                 # 9
 say 36.sigma               # 91
-say 36.sigma(2)             # sum of squares of divisors
+say 36.sigma(2)            # sum of squares of divisors
 say 36.proper_divisors
-say 36.aliquot              # sum of proper divisors
+say 36.aliquot             # sum of proper divisors
 
 say 720.divisors_sum {|d| euler_phi(d)}
 say 720.divisors_prod {|d| d**2}
@@ -664,7 +664,7 @@ Further totient-like functions include:
 - `psi(n)` — Dedekind psi function;
 - `bphi`, `iphi`, `uphi`, `nuphi` — totient analogues for bi-unitary, infinitary, unitary, and related divisor systems;
 - `schemmel_totient(n,k)` — Schemmel's totient (added in 26.09);
-- `cototient(n)` = $n-\varphi(n)$ and its partial sum;
+- $\mathrm{cototient}(n) = n-\varphi(n)$ and its partial sum;
 - `phi_inverse`, `is_totient`, and inverse/partial-sum helpers.
 
 ### 7.5 Möbius, Liouville, Mangoldt, and related functions
@@ -674,8 +674,8 @@ say moebius(30)             # μ(30)
 say mobius_range(1, 100)
 say mertens(1000)           # Σ_{n≤1000} μ(n)
 
-say liouville(36)            # λ_L(36), Liouville function
-say mangoldt(64)             # von Mangoldt Λ(64)
+say liouville(36)           # λ_L(36), Liouville function
+say mangoldt(64)            # von Mangoldt Λ(64)
 say pillai(12)
 say ramanujan_sum(12, 5)
 ```
