@@ -81,7 +81,7 @@ The guide uses standard arithmetic-function notation:
 - $\tau(n)=\sigma_0(n)$ — number of positive divisors; $\sigma_k(n)=\sum_{d\mid n} d^k$.
 - $\mu(n)$ — Möbius function; $M(x)=\sum_{n\le x} \mu(n)$.
 - $\omega(n)$ — number of distinct prime factors; $\Omega(n)$ — number counted with multiplicity.
-- $\operatorname{rad}(n)=\prod_{p\mid n}p$; $v_p(n)$ — $p$-adic valuation.
+- `rad(n)` = $\prod_{p\mid n}p$; $v_p(n)$ — $p$-adic valuation.
 - $\Lambda(n)$ — von Mangoldt function; $\psi(x)=\sum_{n\le x}\Lambda(n)$ in analytic number theory. Sidef also has a *Dedekind psi arithmetic function* commonly written $\psi(n)$ (`psi(n)`); keep the two uses distinct in your notes.
 
 `tau(n)` as a number-theoretic function is the divisor-count function. `Num.tau` is a mathematical constant ($2\pi$); do not confuse the method/function with the constant.
@@ -664,7 +664,7 @@ Further totient-like functions include:
 - `psi(n)` — Dedekind psi function;
 - `bphi`, `iphi`, `uphi`, `nuphi` — totient analogues for bi-unitary, infinitary, unitary, and related divisor systems;
 - `schemmel_totient(n,k)` — Schemmel's totient (added in 26.09);
-- $\operatorname{cototient}(n)=n-\varphi(n)$ and its partial sum;
+- `cototient(n)` = $n-\varphi(n)$ and its partial sum;
 - `phi_inverse`, `is_totient`, and inverse/partial-sum helpers.
 
 ### 7.5 Möbius, Liouville, Mangoldt, and related functions
@@ -721,12 +721,12 @@ It is the natural multiplication law for multiplicative functions. Sidef provide
 Several central identities become short computations:
 
 $$
-\varphi=\mu*\operatorname{id},\qquad
-\mathbf{1}*\varphi=\operatorname{id},\qquad
-\operatorname{id}*\mu=\varphi,
+\varphi=\mu*\mathrm{id},\qquad
+\mathbf{1}*\varphi=\mathrm{id},\qquad
+\mathrm{id}*\mu=\varphi,
 $$
 
-where $\mathbf{1}(n)=1$ and $\operatorname{id}(n)=n$.
+where $\mathbf{1}(n)=1$ and $\mathrm{id}(n)=n$.
 
 ```ruby
 # The divisor identity Σ_{d|n} φ(d) = n
@@ -1272,7 +1272,7 @@ $$
 \begin{aligned}
 \overline{a+bt}&=(a+bq)-bt,\\
 N(a+bt)&=a^2+abq-b^2p,\\
-\operatorname{Tr}(a+bt)&=2a+bq,\\
+\mathrm{Tr}(a+bt)&=2a+bq,\\
 \Delta&=q^2+4p.
 \end{aligned}
 $$
