@@ -2254,7 +2254,7 @@ A good workflow for a new idea is: experiment in the REPL, run `# save idea.sf`,
 | Command | What it does |
 |---------|--------------|
 | `?expression` | shows the documentation of the class of the expression, e.g. `?"text"` (String) or `?10.primes` (Array) |
-| `help` | opens the interactive help (`help>` prompt) — type any expression, and the documentation of its class opens; type `quit` to return |
+| `help` | opens the interactive help (`help>` prompt) in a separate environment — enter a built-in class or a self-contained expression; use `?expression` for the current REPL's variables and functions; type `quit` to return |
 | `copyright`, `license` | show the copyright and the license |
 
 The same interactive help is available from the shell with `sidef -H`. The documentation is displayed with `perldoc` (or `man`).
