@@ -62,11 +62,11 @@ Choose the object that matches the mathematical structure:
 | Mathematical setting | Sidef representation | Typical use |
 |---|---|---|
 | Integers, exact rationals, real approximations, complex values | `Number` | arithmetic functions, estimates, exact rational identities |
-| Residue ring `Z/mZ` | `Mod(a,m)` | modular powers, inverses, recurrences |
+| Residue ring $\mathbb{Z}/m\mathbb{Z}$ | `Mod(a,m)` | modular powers, inverses, recurrences |
 | Univariate polynomial ring | `Polynomial` | polynomial identities, gcds, derivatives, roots |
-| Polynomial quotient `R[x]/(f)`; or `F_p[x]` with scalar prime modulus | `PolynomialMod(poly,f)`; `PolynomialMod(poly,p)` | polynomial residue classes, finite-field polynomial arithmetic and factorization |
-| Gaussian integers | `Gauss(a,b)` | arithmetic in `Z[i]`, Gaussian factorization |
-| Quadratic ring model | `Quadratic(a,b,p,q)` | elements `a+b*t` with `t²=p+q*t` |
+| Polynomial quotient $R[x]/(f)$; or $\mathbb{F}_p[x]$ with scalar prime modulus | `PolynomialMod(poly,f)`; `PolynomialMod(poly,p)` | polynomial residue classes, finite-field polynomial arithmetic and factorization |
+| Gaussian integers | `Gauss(a,b)` | arithmetic in $\mathbb{Z}[i]$, Gaussian factorization |
+| Quadratic ring model | `Quadratic(a,b,p,q)` | elements $a+bt$ with $t^2=p+qt$ |
 | Quaternions | `Quaternion(a,b,c,d)` | noncommutative products and four-square norm identities |
 | Complex values | `Complex(a,b)` or `a+b*i` | analytic functions and complex evaluation |
 | Exact numerator/denominator object | `Fraction(a,b)` | rational functions and expressions not reduced automatically |
@@ -77,14 +77,14 @@ A useful rule is to avoid encoding a quotient ring with ordinary integers and re
 
 The guide uses standard arithmetic-function notation:
 
-- `φ(n)` — Euler totient; `λ(n)` — Carmichael function.
-- `τ(n)=σ₀(n)` — number of positive divisors; `σ_k(n)=Σ_{d|n} d^k`.
-- `μ(n)` — Möbius function; `M(x)=Σ_{n≤x} μ(n)`.
-- `ω(n)` — number of distinct prime factors; `Ω(n)` — number counted with multiplicity.
-- `rad(n)=∏_{p|n}p`; `v_p(n)` — p-adic valuation.
-- `Λ(n)` — von Mangoldt function; `ψ(x)=Σ_{n≤x}Λ(n)` in analytic number theory. Sidef also has a *Dedekind psi arithmetic function* commonly written `psi(n)`; keep the two uses distinct in your notes.
+- $\varphi(n)$ — Euler totient; $\lambda(n)$ — Carmichael function.
+- $\tau(n)=\sigma_0(n)$ — number of positive divisors; $\sigma_k(n)=\sum_{d\mid n} d^k$.
+- $\mu(n)$ — Möbius function; $M(x)=\sum_{n\le x} \mu(n)$.
+- $\omega(n)$ — number of distinct prime factors; $\Omega(n)$ — number counted with multiplicity.
+- $\\mathrm{rad}(n) = \prod_{p\mid n}p$; $v_p(n)$ — $p$-adic valuation.
+- $\Lambda(n)$ — von Mangoldt function; $\psi(x)=\sum_{n\le x}\Lambda(n)$ in analytic number theory. Sidef also has a *Dedekind psi arithmetic function* commonly written $\psi(n)$ (`psi(n)`); keep the two uses distinct in your notes.
 
-`tau(n)` as a number-theoretic function is the divisor-count function. `Num.tau` is a mathematical constant (2π); do not confuse the method/function with the constant.
+`tau(n)` as a number-theoretic function is the divisor-count function. `Num.tau` is a mathematical constant ($2\pi$); do not confuse the method/function with the constant.
 
 ---
 
@@ -188,7 +188,7 @@ say 123456789.commify
 
 Common conversions include `to_s`, `to_n`, `to_f`, `as_int`, `as_rat`, `as_frac`, `as_bin`, `as_oct`, `as_hex`, `as_dec`, and `base`. Use `to_f` deliberately: it discards exactness. `to_poly` lifts a scalar into a constant polynomial.
 
-`digits(base)` returns digits least-significant first; `bits` presents the binary digits most-significant first. `digit(k)` is indexed from the right for nonnegative `k`, while negative indices count from the left. `digits2num`/`from_digits` reconstruct a number from a digit array.
+`digits(base)` returns digits least-significant first; `bits` presents the binary digits most-significant first. `digit(k)` is indexed from the right for nonnegative $k$, while negative indices count from the left. `digits2num`/`from_digits` reconstruct a number from a digit array.
 
 ```ruby
 say 1234.digits           # [4, 3, 2, 1]
@@ -206,9 +206,9 @@ say 1234.len(2)           # binary length
 
 Mathematical constants are available through `Num`, for example `Num.pi`, `Num.e`, `Num.gamma`, `Num.CatalanG`, `Num.EulerGamma`, `Num.ln2`, and `Num.tau`. A few names are also used as functions with different meanings:
 
-- `Num.pi` is π, while `pi(n)`/`primepi(n)` counts primes up to `n`.
-- `Num.tau` is 2π, while `tau(n)` counts positive divisors.
-- `Num.gamma` is Euler's constant γ, while `gamma(x)` is the gamma function.
+- `Num.pi` is $\pi$, while `pi(n)`/`primepi(n)` counts primes up to $n$.
+- `Num.tau` is $2\pi$, while `tau(n)` counts positive divisors.
+- `Num.gamma` is Euler's constant $\gamma$, while `gamma(x)` is the gamma function.
 
 Prefer explicit qualification for constants in code where a name collision is possible.
 
@@ -235,19 +235,19 @@ say ilog2(1024)
 say ilog10(999)
 ```
 
-`isqrt`, `icbrt`, and `iroot(k)` return the floor of the corresponding nonnegative integer root. Their `...rem` variants return both the root and the residual quantity, making it possible to test exact powers without recomputing a large exponent. `perfect_root` detects an integer that is an exact k-th power for some exponent, whereas `iroot(k)` solves a specified root problem.
+`isqrt`, `icbrt`, and `iroot(k)` return the floor of the corresponding nonnegative integer root. Their `...rem` variants return both the root and the residual quantity, making it possible to test exact powers without recomputing a large exponent. `perfect_root` detects an integer that is an exact $k$-th power for some exponent, whereas `iroot(k)` solves a specified root problem.
 
 For nonnegative integers, the basic invariant is
 
-\[
+$$
 r^k \le n < (r+1)^k,
-\]
+$$
 
 where `r = n.iroot(k)`. This is often the right primitive for search bounds, perfect-power tests, and pruning.
 
 ### 3.2 Floating roots and logarithms
 
-Use `sqrt`, `cbrt`, and `root(x,k)` for approximate real roots; `log`, `ln`, `log2`, `log10`, `exp`, `exp2`, and `exp10` for transcendental evaluations. `exp(base, exponent)` is also available as a two-argument power form. `lgrt` solves the logarithm-root equation `x^x ≈ n`; it is not an integer logarithm.
+Use `sqrt`, `cbrt`, and `root(x,k)` for approximate real roots; `log`, `ln`, `log2`, `log10`, `exp`, `exp2`, and `exp10` for transcendental evaluations. `exp(base, exponent)` is also available as a two-argument power form. `lgrt` solves the logarithm-root equation $x^x \approx n$; it is not an integer logarithm.
 
 For exact work, use `ilog`, `ilog2`, `ilog10`, `ipow`, and `iroot` rather than applying `floor(log(...))` to a floating-point result.
 
@@ -265,7 +265,7 @@ say idiv_trunc(-7, 2)
 say idiv_round(7, 2)
 ```
 
-The number of decimal places in `round` follows Sidef's convention: positive `k` rounds to the left of the decimal point, negative `k` rounds to `|k|` places after it. Use `idiv_ceil`, `idiv_trunc`, and `idiv_round` when an algorithm explicitly needs ceiling, truncation, or nearest-integer quotient. Do not silently substitute `//` for these operations.
+The number of decimal places in `round` follows Sidef's convention: positive $k$ rounds to the left of the decimal point, negative $k$ rounds to $|k|$ places after it. Use `idiv_ceil`, `idiv_trunc`, and `idiv_round` when an algorithm explicitly needs ceiling, truncation, or nearest-integer quotient. Do not silently substitute `//` for these operations.
 
 ### 3.4 Bitwise operations
 
@@ -286,7 +286,7 @@ say n.bit_scan0(0)
 say n.bit_scan1(0)
 ```
 
-The core API includes bitwise operators `&`, `|`, `^`, `~`, shifts `<<` and `>>`, `getbit`/`bit`, `setbit`, `clearbit`, `flipbit`, `bit_scan0`, `bit_scan1`, `lsb`, `msb`, `popcount`, `hamdist`, and `rotate`. `rotate(n,k,base)` rotates the digits of `n` in the given base; the default base is 10, so specify base 2 for binary rotation.
+The core API includes bitwise operators `&`, `|`, `^`, `~`, shifts `<<` and `>>`, `getbit`/`bit`, `setbit`, `clearbit`, `flipbit`, `bit_scan0`, `bit_scan1`, `lsb`, `msb`, `popcount`, `hamdist`, and `rotate`. `rotate(n,k,base)` rotates the digits of $n$ in the given base; the default base is 10, so specify base 2 for binary rotation.
 
 These methods are useful for bitset algorithms, binary recurrences, and encoding, but arithmetic masks should be chosen with care for negative integers because Sidef follows integer bitwise semantics rather than a fixed-width unsigned machine representation.
 
@@ -296,7 +296,7 @@ These methods are useful for bitset algorithms, binary recurrences, and encoding
 
 ### 4.1 Generating values with `of` and `by`
 
-`n.of { ... }` evaluates a block at indices `0` through `n-1` and collects the results. `n.by { ... }` searches nonnegative integers and returns the first `n` values for which the block is true.
+`n.of { ... }` evaluates a block at indices $0$ through $n-1$ and collects the results. `n.by { ... }` searches nonnegative integers and returns the first $n$ values for which the block is true.
 
 ```ruby
 say 10.of { .fib }
@@ -390,9 +390,9 @@ say 360.factor_exp
 
 The exponent form is generally the better representation for arithmetic-function calculations. If
 
-\[
+$$
 n=\prod_{i=1}^{r}p_i^{e_i},
-\]
+$$
 
 then a multiplicative function can be evaluated from the prime-power contributions without explicitly generating divisors.
 
@@ -412,7 +412,7 @@ for pair in n.factor_exp {
 }
 ```
 
-`rad(n)` and `core(n)` are not synonyms. `rad(n)` is the product of the distinct primes dividing `n`. `core(n)` is the squarefree kernel obtained by removing the largest square divisor. They coincide for squarefree `n`, but not in general.
+`rad(n)` and `core(n)` are not synonyms. `rad(n)` is the product of the distinct primes dividing $n$. `core(n)` is the squarefree kernel obtained by removing the largest square divisor. They coincide for squarefree $n$, but not in general.
 
 Other useful factorization-derived methods include `factor_map`, `factor_prod`, and `factor_sum`:
 
@@ -428,23 +428,23 @@ The `factor_*` reducers are especially useful for defining multiplicative functi
 
 ### 5.2 Valuations and prime signatures
 
-`valuation(n,p)` computes the exponent of a prime `p` in `n` (and has a generalized interpretation for composite divisors). For a prime `p`, this is the usual `v_p(n)`:
+`valuation(n,p)` computes the exponent of a prime $p$ in $n$ (and has a generalized interpretation for composite divisors). For a prime $p$, this is the usual $v_p(n)$:
 
 ```ruby
 say valuation(2**32, 2)   # 32
 say valuation(2**32, 4)   # 16
-say 720.valuation(3)       # 2
+say 720.valuation(3)      # 2
 ```
 
 The factorial valuation is available as `factorial_valuation(n,p)` and is governed by Legendre's formula:
 
-\[
-v_p(n!)=\sum_{j\ge1}\left\lfloor\frac{n}{p^j}\right\rfloor.
-\]
+$$
+v_p(n!)=\sum_{j\ge 1}\left\lfloor\frac{n}{p^j}\right\rfloor.
+$$
 
-Use the formula rather than constructing `n!` when the only desired quantity is its prime exponent.
+Use the formula rather than constructing $n!$ when the only desired quantity is its prime exponent.
 
-`prime_signature(n)` returns the sorted list of exponents in the prime factorization. It classifies integers up to permutation of their prime factors: for example, numbers with signature `[2,1]` are products `p²q` with distinct primes. `prime_signature_inverse` and its length variant invert this classification under the API's specified conventions.
+`prime_signature(n)` returns the sorted list of exponents in the prime factorization. It classifies integers up to permutation of their prime factors: for example, numbers with signature `[2,1]` are products $p^2q$ with distinct primes. `prime_signature_inverse` and its length variant invert this classification under the API's specified conventions.
 
 Related factorization invariants include:
 
@@ -475,7 +475,7 @@ say (fs.all {|p, e| p.is_prov_prime})
 say (fs.prod {|p, e| p**e} == n)
 ```
 
-The exact destructuring style may vary with the installed Sidef version; the mathematical checks are primality of each base and reconstruction of `n`.
+The exact destructuring style may vary with the installed Sidef version; the mathematical checks are primality of each base and reconstruction of $n$.
 
 ### 5.4 Factoring algorithms exposed by Sidef
 
@@ -487,7 +487,7 @@ Sidef exposes dedicated factor finders, including:
 | `fermat_factor` | factors close to one another |
 | `rho_factor`, `rho_brent_factor` | Pollard rho / Brent cycle method; useful for small factors |
 | `pm1_factor` | a factor whose predecessor is smooth |
-| `pp1_factor` | Williams p+1 method; useful when a factor has favorable group order |
+| `pp1_factor` | Williams $p+1$ method; useful when a factor has favorable group order |
 | `ecm_factor` | elliptic-curve method; often effective for moderate-size factors |
 | `squfof_factor` | square-form factorization for suitable inputs |
 | `qs_factor` | quadratic sieve |
@@ -518,7 +518,7 @@ Primality APIs have different proof status. For research work, record which pred
 
 For a proof-grade result on a large prime, use a proving path such as ECPP or `is_prov_prime`, and retain the generated certificate or output where the API exposes it. A probable-prime test is an excellent filter but must not be presented as a proof.
 
-Other named tests include Lucas, strong Lucas, extra-strong/stronger Lucas, Frobenius, BPSW, Miller–Rabin, `n−1` and `n+1` methods, Lucas–Lehmer, and Proth tests. Methods in this area include `is_lucas_psp`, `is_lucasv_psp`, `is_strong_lucas_psp`, `is_stronger_lucas_psp`, `is_strongish_lucas_psp`, `is_frobenius_psp`, `is_bfsw_psp`, `is_nm1_prime`, `is_np1_prime`, `is_llr_prime`, `is_mersenne_prime`, and `is_proth_prime`.
+Other named tests include Lucas, strong Lucas, extra-strong/stronger Lucas, Frobenius, BPSW, Miller–Rabin, $n-1$ and $n+1$ methods, Lucas–Lehmer, and Proth tests. Methods in this area include `is_lucas_psp`, `is_lucasv_psp`, `is_strong_lucas_psp`, `is_stronger_lucas_psp`, `is_strongish_lucas_psp`, `is_frobenius_psp`, `is_bfsw_psp`, `is_nm1_prime`, `is_np1_prime`, `is_llr_prime`, `is_mersenne_prime`, and `is_proth_prime`.
 
 ### 6.2 Generate and navigate primes
 
@@ -538,11 +538,11 @@ The family includes `primes`, `primes_each`, `next_prime`, `prev_prime`, `next_p
 
 The prime-counting function is
 
-\[
-\pi(x)=\#\{p\le x:p\text{ prime}\}.
-\]
+$$
+\pi(x) = \left|\{p \in \mathbb{P} : p \leq x\}\right|
+$$
 
-Sidef provides `primepi` (also `pi` in function/method context, `prime_count`, and `count_primes`). It can count primes up to a bound or in an interval, using the documented argument form. `Num.pi` remains the constant π.
+Sidef provides `primepi` (also `pi` in function/method context, `prime_count`, and `count_primes`). It can count primes up to a bound or in an interval, using the documented argument form. `Num.pi` remains the constant $\pi$.
 
 ```ruby
 say primepi(1_000_000)
@@ -559,7 +559,7 @@ Sidef also provides Legendre's partial sieve-counting function `legendre_phi`, p
 Sidef includes generators, counters, and predicates for many structured sets. Important examples are:
 
 - semiprimes and sphenic numbers: `semiprimes`, `semiprime`, `semiprime_count`, `sphenic`, `sphenic_count`;
-- k-almost-primes / omega-primes: `almost_primes`, `almost_prime_count`, `omega_primes`, `omega_prime_count`, `nth_omega_prime`, `next_omega_prime`;
+- $k$-almost-primes / omega-primes: `almost_primes`, `almost_prime_count`, `omega_primes`, `omega_prime_count`, `nth_omega_prime`, `next_omega_prime`;
 - prime powers: `prime_powers`, `prime_power_count`, `nth_prime_power`, `next_prime_power`;
 - squarefree semiprimes and squarefree almost-primes;
 - Fermat pseudoprimes, strong Fermat pseudoprimes, and squarefree variants;
@@ -577,12 +577,12 @@ The API includes many more named variants; consult the prime and pseudoprime hea
 
 ### 7.1 Enumerating and reducing over divisors
 
-For `n = ∏ p_i^{e_i}`, the divisor count and divisor sum are
+For $n = \prod p_i^{e_i}$, the divisor count and divisor sum are
 
-\[
+$$
 \tau(n)=\prod_i(e_i+1),\qquad
 \sigma_k(n)=\prod_i(1+p_i^k+\cdots+p_i^{ke_i}).
-\]
+$$
 
 Sidef supplies `divisors`, `divisors_each`, `divisors_map`, `divisors_sum`, `divisors_prod`, `sigma`, `sigma0`, and `tau`:
 
@@ -590,15 +590,15 @@ Sidef supplies `divisors`, `divisors_each`, `divisors_map`, `divisors_sum`, `div
 say 36.divisors
 say 36.tau                 # 9
 say 36.sigma               # 91
-say 36.sigma(2)             # sum of squares of divisors
+say 36.sigma(2)            # sum of squares of divisors
 say 36.proper_divisors
-say 36.aliquot              # sum of proper divisors
+say 36.aliquot             # sum of proper divisors
 
 say 720.divisors_sum {|d| euler_phi(d)}
 say 720.divisors_prod {|d| d**2}
 ```
 
-For large `n`, do not enumerate all divisors merely to compute a multiplicative sum. Use the factorization formula or a direct arithmetic-function method. Enumeration is appropriate when each divisor itself is needed, or when the summand does not factor locally.
+For large $n$, do not enumerate all divisors merely to compute a multiplicative sum. Use the factorization formula or a direct arithmetic-function method. Enumeration is appropriate when each divisor itself is needed, or when the summand does not factor locally.
 
 ### 7.2 Specialized divisor systems
 
@@ -606,13 +606,13 @@ The API includes many restricted divisor families:
 
 | Family | Typical methods |
 |---|---|
-| Unitary divisors (`gcd(d,n/d)=1`) | `udivisors`, `usigma`, `usigma0`, `usigma_sum`, `usigma0_sum`, `usigma_inverse` |
+| Unitary divisors ($\gcd(d,n/d)=1$) | `udivisors`, `usigma`, `usigma0`, `usigma_sum`, `usigma0_sum`, `usigma_inverse` |
 | Squarefree divisors | `squarefree_divisors`, `squarefree_sigma`, `squarefree_udivisors`, `squarefree_usigma`, `squarefree_usigma0` |
 | Square divisors | `square_divisors`, `square_sigma`, `square_sigma0`, `square_udivisors`, `square_usigma`, `square_usigma0` |
 | Cube divisors | `cube_divisors`, `cube_sigma`, `cube_sigma0`, `cube_udivisors`, `cube_usigma`, `cube_usigma0` |
 | Cubefree and cubefull divisors | `cubefree_divisors`, `cubefree_sigma`, `cubefree_sigma0`, `cubefree_udivisors`, `cubefree_usigma`, `cubefree_usigma0`; `cubefull_divisors`, `cubefull_sigma`, `cubefull_sigma0`, `cubefull_udivisors`, `cubefull_usigma`, `cubefull_usigma0` |
 | Powerful / squarefull divisors | `powerful_divisors`, `powerful_sigma`, `powerful_sigma0`, `powerful_udivisors`, `powerful_usigma`, `powerful_usigma0`; corresponding `squarefull_*` methods |
-| k-powerfree divisors | `powerfree_divisors`, `powerfree_sigma`, `powerfree_sigma0`, `powerfree_udivisors`, `powerfree_usigma`, `powerfree_usigma0` |
+| $k$-powerfree divisors | `powerfree_divisors`, `powerfree_sigma`, `powerfree_sigma0`, `powerfree_udivisors`, `powerfree_usigma`, `powerfree_usigma0` |
 | Prime-power and prime divisors | `prime_power_divisors`, `prime_power_sigma`, `prime_power_sigma0`, `prime_power_udivisors`, `prime_power_usigma`, `prime_power_usigma0`, `prime_divisors`, `prime_udivisors`, `prime_sigma`, `prime_sigma0`, `prime_usigma`, `prime_usigma0`, `pp_divisors`, `pp_udivisors` |
 | Exponential and infinitary divisors | `edivisors`, `esigma`, `esigma0`, `nedivisors`, `nesigma`, `nesigma0`; `idivisors`, `isigma`, `isigma0`, `isigma_sum`, `isigma0_sum`, `nidivisors`, `nisigma`, `nisigma0` |
 | Bi-unitary and related systems | `bdivisors`, `bsigma`, `bsigma0`, `bsigma_sum`, `bsigma0_sum`, `nbdivisors`, `nbsigma`, `nbsigma0`, `nbsigma_sum`, `nbsigma0_sum`, `nudivisors`, `nusigma`, `nusigma0` |
@@ -626,9 +626,9 @@ Sidef includes inverse routines for several arithmetic functions, such as `sigma
 
 These functions answer questions of the form
 
-\[
+$$
 \{n:f(n)=m\},
-\]
+$$
 
 or count, bound, or summarize the inverse image. They are often much more efficient than scanning all integers, but the result may still be large. The 26.09 release added inverse Carmichael-lambda functions (`lambda_inverse`, `lambda_inverse_len`, `lambda_inverse_min`, `lambda_inverse_max`).
 
@@ -636,9 +636,9 @@ or count, bound, or summarize the inverse image. They are often much more effici
 
 Euler's totient is multiplicative and has the prime-power formula
 
-\[
+$$
 \varphi(p^a)=p^{a-1}(p-1).
-\]
+$$
 
 For a factorization `n.factor_exp`, Sidef can compute it directly:
 
@@ -650,21 +650,21 @@ say 360.factor_prod {|p, e| (p-1) * p**(e-1)}
 
 Useful identities include
 
-\[
+$$
 \sum_{d\mid n}\varphi(d)=n,
 \qquad
 \varphi(n)=n\prod_{p\mid n}\left(1-\frac1p\right).
-\]
+$$
 
-Carmichael's function `lambda(n)` is the exponent of the multiplicative group `(Z/nZ)^×`. It satisfies `lambda(n) | phi(n)`, and equality holds exactly when that group is cyclic. For odd prime powers, `λ(p^a)=φ(p^a)`; for powers of two, `λ(2)=1`, `λ(4)=2`, and `λ(2^a)=2^(a-2)` for `a≥3`. `znprimroot(n)` and `is_primitive_root(a,n)` concern existence and generators of cyclic unit groups.
+Carmichael's function `lambda(n)` is the exponent of the multiplicative group $(\mathbb{Z}/n\mathbb{Z})^\times$. It satisfies $\lambda(n) \mid \varphi(n)$, and equality holds exactly when that group is cyclic. For odd prime powers, $\lambda(p^a)=\varphi(p^a)$; for powers of two, $\lambda(2)=1$, $\lambda(4)=2$, and $\lambda(2^a)=2^{a-2}$ for $a\ge 3$. `znprimroot(n)` and `is_primitive_root(a,n)` concern existence and generators of cyclic unit groups.
 
 Further totient-like functions include:
 
-- `jordan_totient(n,k)` — Jordan's `J_k(n)`, with `Σ_{d|n} J_k(d)=n^k`;
+- `jordan_totient(n,k)` — Jordan's $J_k(n)$, with $\sum_{d\mid n} J_k(d)=n^k$;
 - `psi(n)` — Dedekind psi function;
 - `bphi`, `iphi`, `uphi`, `nuphi` — totient analogues for bi-unitary, infinitary, unitary, and related divisor systems;
 - `schemmel_totient(n,k)` — Schemmel's totient (added in 26.09);
-- `cototient(n)=n-φ(n)` and its partial sum;
+- $\mathrm{cototient}(n) = n-\varphi(n)$ and its partial sum;
 - `phi_inverse`, `is_totient`, and inverse/partial-sum helpers.
 
 ### 7.5 Möbius, Liouville, Mangoldt, and related functions
@@ -674,17 +674,17 @@ say moebius(30)             # μ(30)
 say mobius_range(1, 100)
 say mertens(1000)           # Σ_{n≤1000} μ(n)
 
-say liouville(36)            # λ_L(36), Liouville function
-say mangoldt(64)             # von Mangoldt Λ(64)
+say liouville(36)           # λ_L(36), Liouville function
+say mangoldt(64)            # von Mangoldt Λ(64)
 say pillai(12)
 say ramanujan_sum(12, 5)
 ```
 
-The Möbius function is multiplicative, with `μ(n)=0` when a squared prime divides `n`, and `μ(n)=(-1)^ω(n)` when `n` is squarefree. The Mertens function is its summatory function. Sidef's spelling is `moebius` (with the alias documented by the POD); `mobius_range` computes values over an interval.
+The Möbius function is multiplicative, with $\mu(n)=0$ when a squared prime divides $n$, and $\mu(n)=(-1)^{\omega(n)}$ when $n$ is squarefree. The Mertens function is its summatory function. Sidef's spelling is `moebius` (with the alias documented by the POD); `mobius_range` computes values over an interval.
 
-Do not confuse the Liouville function, often also denoted by λ in analytic number theory, with the Carmichael function `lambda(n)`. Sidef names the Liouville function `liouville` and the Carmichael function `lambda`.
+Do not confuse the Liouville function, often also denoted by $\lambda$ in analytic number theory, with the Carmichael function `lambda(n)`. Sidef names the Liouville function `liouville` and the Carmichael function `lambda`.
 
-The von Mangoldt function `mangoldt(n)` is `log p` when `n` is a positive power of a prime `p`, and zero otherwise. `exp_mangoldt(n)` is the exponentiated von Mangoldt function (\(e^{\Lambda(n)}\)); `exp_mangoldt_sum` is its partial sum, not the ordinary Chebyshev function. `pillai` and `ramanujan_sum` expose two further classical arithmetic functions useful in divisor identities and expansions.
+The von Mangoldt function `mangoldt(n)` is $\log p$ when $n$ is a positive power of a prime $p$, and zero otherwise. `exp_mangoldt(n)` is the exponentiated von Mangoldt function ($e^{\Lambda(n)}$); `exp_mangoldt_sum` is its partial sum, not the ordinary Chebyshev function. `pillai` and `ramanujan_sum` expose two further classical arithmetic functions useful in divisor identities and expansions.
 
 Other multiplicative and additive statistics include `omega`, `bigomega`, `sopf`, `sopfr`, `rad`, `liouville_sum`, `omega_sum`, `bigomega_sum`, `sopf_sum`, and `sopfr_sum`.
 
@@ -702,7 +702,7 @@ say is_amicable(220, 284)   # true; the predicate compares both members of the p
 say 6.is_hyperperfect
 ```
 
-The defining conditions differ: for example, abundance depends on `σ(n)>2n`, while pseudoperfectness asks whether a subset of proper divisors sums to `n`. A fast classification predicate should be preferred to constructing all subsets unless the actual subset representation is part of the task.
+The defining conditions differ: for example, abundance depends on $\sigma(n)>2n$, while pseudoperfectness asks whether a subset of proper divisors sums to $n$. A fast classification predicate should be preferred to constructing all subsets unless the actual subset representation is part of the task.
 
 ---
 
@@ -710,23 +710,23 @@ The defining conditions differ: for example, abundance depends on `σ(n)>2n`, wh
 
 ### 8.1 Dirichlet convolution
 
-For arithmetic functions `f` and `g`, the Dirichlet convolution is
+For arithmetic functions $f$ and $g$, the Dirichlet convolution is
 
-\[
+$$
 (f*g)(n)=\sum_{d\mid n}f(d)g(n/d).
-\]
+$$
 
 It is the natural multiplication law for multiplicative functions. Sidef provides `dconv` and related helpers; the exact calling convention is described in the `Number` POD.
 
 Several central identities become short computations:
 
-\[
-\varphi=\mu*\operatorname{id},\qquad
-\mathbf{1}*\varphi=\operatorname{id},\qquad
-\operatorname{id}*\mu=\varphi,
-\]
+$$
+\varphi=\mu*\mathrm{id},\qquad
+\mathbf{1}*\varphi=\mathrm{id},\qquad
+\mathrm{id}*\mu=\varphi,
+$$
 
-where `1(n)=1` and `id(n)=n`.
+where $\mathbf{1}(n)=1$ and $\mathrm{id}(n)=n$.
 
 ```ruby
 # The divisor identity Σ_{d|n} φ(d) = n
@@ -746,15 +746,15 @@ The examples above intentionally prioritize transparency. For a large interval, 
 
 If
 
-\[
+$$
 F(n)=\sum_{d\mid n}f(d),
-\]
+$$
 
 then
 
-\[
+$$
 f(n)=\sum_{d\mid n}\mu(d)F(n/d).
-\]
+$$
 
 This is the standard way to invert divisor-sum relations. When the transform is applied to an entire range, an arithmetic sieve often computes all values more efficiently than independent calls to `divisors`.
 
@@ -764,22 +764,22 @@ Sidef's `moebius_inverse` is a named inverse operation in the arithmetic-functio
 
 Sidef includes partial sums such as `totient_sum`, `sigma_sum`, `sigma0_sum`, `usigma_sum`, `liouville_sum`, `mertens`, `omega_sum`, `bigomega_sum`, `exp_mangoldt_sum`, and others. Some use sublinear recurrences or quotient grouping instead of a linear scan.
 
-A standard technique is to group values of `⌊n/k⌋`. The quotient is constant on intervals
+A standard technique is to group values of $\lfloor n/k \rfloor$. The quotient is constant on intervals
 
-\[
+$$
 \left[k,\left\lfloor\frac{n}{\lfloor n/k\rfloor}\right\rfloor\right],
-\]
+$$
 
-which reduces the number of distinct recursive arguments to `O(√n)` for many summatory identities. Sidef's built-in summatory methods should be preferred when available; the method's own complexity and cache behavior should be checked in the POD.
+which reduces the number of distinct recursive arguments to $O(\sqrt{n})$ for many summatory identities. Sidef's built-in summatory methods should be preferred when available; the method's own complexity and cache behavior should be checked in the POD.
 
 For example, the summatory totient satisfies
 
-\[
+$$
 \Phi(n)=\sum_{m\le n}\varphi(m)
 =\frac12\left(1+\sum_{k=1}^{n}\mu(k)\left\lfloor\frac nk\right\rfloor^2\right),
-\]
+$$
 
-and asymptotically `Φ(n) ~ 3n²/π²`. The asymptotic is useful for estimating scale, not a substitute for the exact sum.
+and asymptotically $\Phi(n) \sim 3n^2/\pi^2$. The asymptotic is useful for estimating scale, not a substitute for the exact sum.
 
 ---
 
@@ -799,7 +799,7 @@ say submod(12, 34, 101)
 
 The API also has fused operations such as `addmulmod`, `muladdmod`, `mulsubmod`, `muladdmulmod`, and `submulmod`. They combine several operations under one modulus and can avoid building unnecessarily large intermediate integers.
 
-Use `invmod(a,m)` only when the inverse exists, equivalently when `gcd(a,m)=1`. Modular division is multiplication by an inverse, not ordinary integer division followed by a remainder:
+Use `invmod(a,m)` only when the inverse exists, equivalently when $\gcd(a,m)=1$. Modular division is multiplication by an inverse, not ordinary integer division followed by a remainder:
 
 ```ruby
 # Solve 17*x == 1 (mod 100)
@@ -807,11 +807,11 @@ var x = invmod(17, 100)
 say (17*x) % 100
 ```
 
-`divmod(a,b)` without a modulus is Euclidean quotient/remainder. A modular division helper with a third modulus argument, where documented, computes `a * b^(-1) (mod m)` and therefore also requires the denominator to be a unit.
+`divmod(a,b)` without a modulus is Euclidean quotient/remainder. A modular division helper with a third modulus argument, where documented, computes $a \cdot b^{-1} \pmod{m}$ and therefore also requires the denominator to be a unit.
 
 ### 9.2 The `Mod` type
 
-`Mod(a,m)` represents the residue class `a mod m`. It stores the modulus with the residue and automatically reduces arithmetic results:
+`Mod(a,m)` represents the residue class $a \bmod m$. It stores the modulus with the residue and automatically reduces arithmetic results:
 
 ```ruby
 var a = Mod(13, 19)
@@ -844,7 +844,7 @@ The pairwise-coprime case has a unique residue modulo the product. For non-copri
 
 ### 9.4 Orders, primitive roots, and discrete logarithms
 
-For a unit `a mod n`, `znorder(a,n)` computes the multiplicative order. `znprimroot(n)` finds a primitive root when the group of units is cyclic; `is_primitive_root(a,n)` tests a candidate. `znlog(a,g,n)` solves the discrete logarithm congruence when a solution exists.
+For a unit $a \bmod n$, `znorder(a,n)` computes the multiplicative order. `znprimroot(n)` finds a primitive root when the group of units is cyclic; `is_primitive_root(a,n)` tests a candidate. `znlog(a,g,n)` solves the discrete logarithm congruence when a solution exists.
 
 ```ruby
 say znorder(2, 7)                 # 3
@@ -855,7 +855,7 @@ say znprimroot(17)
 say znlog(8, 2, 13)
 ```
 
-A primitive root modulo `n` exists exactly for `n=1,2,4,p^k,2p^k` with odd prime `p`. Discrete logarithm algorithms can be expensive; choose a method based on factorization of the group order and the subgroup in which the solution is sought.
+A primitive root modulo $n$ exists exactly for $n=1,2,4,p^k,2p^k$ with odd prime $p$. Discrete logarithm algorithms can be expensive; choose a method based on factorization of the group order and the subgroup in which the solution is sought.
 
 ### 9.5 Congruence solvers and modular roots
 
@@ -872,16 +872,16 @@ say solve_quadratic_mod(1, 0, -1, 13)
 say solve_cubic_mod(1, 0, 0, -1, 13)
 ```
 
-`solve_lcg(n,r,m)` returns the smallest solution of `n*x ≡ r (mod m)` when solvable; `solve_lcg_all` returns all residue-class solutions. A linear congruence is solvable precisely when `gcd(n,m)` divides `r`.
+`solve_lcg(n,r,m)` returns the smallest solution of $nx \equiv r \pmod m$ when solvable; `solve_lcg_all` returns all residue-class solutions. A linear congruence is solvable precisely when $\gcd(n,m)$ divides $r$.
 
-For modular roots, use `rootmod`, `rootmod_all`, `sqrtmod`, and `sqrtmod_all`. The `*_all` variants return all roots (or an empty array when none exist), while a single-root method is intended when one representative suffices. For an arbitrary polynomial, `Polynomial.roots_mod(m)` returns all distinct roots modulo `m`:
+For modular roots, use `rootmod`, `rootmod_all`, `sqrtmod`, and `sqrtmod_all`. The `*_all` variants return all roots (or an empty array when none exist), while a single-root method is intended when one representative suffices. For an arbitrary polynomial, `Polynomial.roots_mod(m)` returns all distinct roots modulo $m$:
 
 ```ruby
 var f = Polynomial([1, 0, -1])
 say f.roots_mod(7)      # roots of x^2 - 1 modulo 7
 ```
 
-The cubic modular solver has restrictions documented in the POD (in particular, certain coefficients and constants must be invertible modulo `m`). An empty result can therefore mean either no roots or that the required transformation is not available; inspect the documented preconditions before interpreting it as a mathematical non-solvability proof.
+The cubic modular solver has restrictions documented in the POD (in particular, certain coefficients and constants must be invertible modulo $m$). An empty result can therefore mean either no roots or that the required transformation is not available; inspect the documented preconditions before interpreting it as a mathematical non-solvability proof.
 
 ### 9.6 Modular tetration
 
@@ -895,24 +895,24 @@ Sidef 26.09 adds `tetration_mod(a,k,m)` (alias `tetrationmod`) for modular tetra
 
 Sidef provides:
 
-- `legendre(a,p)` for the Legendre symbol `(a/p)` with odd prime denominator;
-- `jacobi(a,n)` for odd positive denominator `n`;
+- `legendre(a,p)` for the Legendre symbol $(a/p)$ with odd prime denominator;
+- `jacobi(a,n)` for odd positive denominator $n$;
 - `kronecker(a,n)` for the extension to general integer denominators;
 - `hilbert(a,b,p)` for the Hilbert symbol over a local field (available in the 26.08+ line);
 - `qnr(p)` to find a quadratic non-residue under the API's specified modulus convention.
 
 Quadratic reciprocity is often the right tool for reducing a large Legendre-symbol computation to smaller arguments:
 
-\[
+$$
 \left(\frac pq\right)\left(\frac qp\right)
 =(-1)^{(p-1)(q-1)/4}
-\]
+$$
 
-for distinct odd primes `p,q`. The Jacobi symbol is multiplicative in its numerator and denominator, but `(a/n)=1` for composite `n` does **not** imply that `a` is a square modulo `n`.
+for distinct odd primes $p,q$. The Jacobi symbol is multiplicative in its numerator and denominator, but $(a/n)=1$ for composite $n$ does **not** imply that $a$ is a square modulo $n$.
 
 ### 10.2 Discriminants and quadratic forms
 
-`coredisc(n)` returns the fundamental discriminant associated with the quadratic field `Q(√n)`. `reduce_quadratic_form(A,B,C)` performs Gauss reduction for positive-definite binary quadratic forms. `solve_quadratic_form(d,n)` solves `x²+d*y²=n` (Cornacchia-style); `solve_binary_quadratic_form(A,B,C,n)` solves `A*x²+B*x*y+C*y²=n` within the supported class; and `solve_ternary_quadratic_form(a,b,c,n)` handles the documented diagonal ternary forms.
+`coredisc(n)` returns the fundamental discriminant associated with the quadratic field $\mathbb{Q}(\sqrt{n})$. `reduce_quadratic_form(A,B,C)` performs Gauss reduction for positive-definite binary quadratic forms. `solve_quadratic_form(d,n)` solves $x^2+dy^2=n$ (Cornacchia-style); `solve_binary_quadratic_form(A,B,C,n)` solves $Ax^2+Bxy+Cy^2=n$ within the supported class; and `solve_ternary_quadratic_form(a,b,c,n)` handles the documented diagonal ternary forms.
 
 The form solvers have domain and sign conventions. Do not silently generalize their output to indefinite forms or arbitrary ternary forms. Check each POD entry for restrictions and whether variables are returned up to signs, permutations, or equivalence.
 
@@ -920,12 +920,12 @@ The form solvers have domain and sign conventions. Do not silently generalize th
 
 ### 10.3 Hensel lifting as a research pattern
 
-Suppose `f(x₀) ≡ 0 (mod p^k)` and `f'(x₀)` is a unit modulo `p`. A simple-root lift to modulus `p^(k+1)` is obtained by writing
+Suppose $f(x_0) \equiv 0 \pmod{p^k}$ and $f'(x_0)$ is a unit modulo $p$. A simple-root lift to modulus $p^{k+1}$ is obtained by writing
 
-\[
+$$
 x_{k+1}=x_k+t p^k,\qquad
- t\equiv-\frac{f(x_k)}{p^k}\,f'(x_k)^{-1}\pmod p.
-\]
+t\equiv-\frac{f(x_k)}{p^k}\,f'(x_k)^{-1}\pmod p.
+$$
 
 A Sidef implementation can use exact integer arithmetic, modular inverse, and a polynomial evaluation:
 
@@ -938,7 +938,7 @@ func hensel_step(f, df, x, p, k) {
 }
 ```
 
-This illustrative routine assumes `f.eval(x)` is divisible by `p^k` and `df.eval(x)` is invertible modulo `p`. It is not a complete Hensel-lifting implementation for multiple roots or singular cases. The nonsingular condition is what makes the lifted root unique in the corresponding residue class.
+This illustrative routine assumes `f.eval(x)` is divisible by $p^k$ and `df.eval(x)` is invertible modulo $p$. It is not a complete Hensel-lifting implementation for multiple roots or singular cases. The nonsingular condition is what makes the lifted root unique in the corresponding residue class.
 
 ---
 
@@ -955,19 +955,19 @@ say lucas(1000)
 say lucas_mod(10**12, 1_000_000_007)
 ```
 
-`fibonacci(n,k)` generalizes the recurrence order; aliases and specialized forms include `tribonacci`, `tetranacci`, and their modular or inverse helpers. `pisano_period(m)` gives the period of Fibonacci numbers modulo `m`.
+`fibonacci(n,k)` generalizes the recurrence order; aliases and specialized forms include `tribonacci`, `tetranacci`, and their modular or inverse helpers. `pisano_period(m)` gives the period of Fibonacci numbers modulo $m$.
 
 ### 11.2 Lucas U and V sequences
 
-With parameters `P,Q`, the conventional Lucas sequences satisfy
+With parameters $P,Q$, the conventional Lucas sequences satisfy
 
-\[
+$$
 U_0=0,\quad U_1=1,\qquad U_n=P U_{n-1}-Q U_{n-2},
-\]
+$$
 
-\[
+$$
 V_0=2,\quad V_1=P,\qquad V_n=P V_{n-1}-Q V_{n-2}.
-\]
+$$
 
 Sidef provides `lucasU(P,Q,n)`, `lucasV(P,Q,n)`, and modular forms `lucasUmod(P,Q,n,m)`, `lucasVmod(P,Q,n,m)`, and `lucasUVmod(P,Q,n,m)`:
 
@@ -978,17 +978,17 @@ say lucasV(1, -1, 20)         # Lucas(20)
 say lucasUVmod(1, -1, 10**12, 1_000_000_007)
 ```
 
-The sign of `Q` is a common source of errors. The recurrence used here is `P*previous - Q*previous_previous`; Fibonacci is therefore `(P,Q)=(1,-1)`, and Pell is `(2,-1)`.
+The sign of $Q$ is a common source of errors. The recurrence used here is `P*previous - Q*previous_previous`; Fibonacci is therefore $(P,Q)=(1,-1)$, and Pell is $(2,-1)$.
 
 ### 11.3 Recurrences through `Quadratic`
 
 A quadratic relation
 
-\[
+$$
 t^2=p+qt
-\]
+$$
 
-encodes a second-order recurrence `U_n=q U_(n−1)+p U_(n−2)`. Powers of `t` can therefore compute recurrence terms by binary exponentiation. For `p=q=1`, `t²=t+1`, and the coefficient of `t` in `t^n` is `F_n`:
+encodes a second-order recurrence $U_n=q U_{n-1}+p U_{n-2}$. Powers of $t$ can therefore compute recurrence terms by binary exponentiation. For $p=q=1$, $t^2=t+1$, and the coefficient of $t$ in $t^n$ is $F_n$:
 
 ```ruby
 var t = Quadratic(0, 1, 1, 1)
@@ -1027,19 +1027,19 @@ say sqrt_cfrac_period(61)
 say sqrt_cfrac_period_len(61)
 ```
 
-For a quadratic irrational `√D`, the continued fraction is periodic. Its convergents give exceptionally good rational approximations and provide the standard route to Pell equations. Use integer square-root and remainder methods to detect the square part of `D` before asking for a periodic expansion.
+For a quadratic irrational $\sqrt{D}$, the continued fraction is periodic. Its convergents give exceptionally good rational approximations and provide the standard route to Pell equations. Use integer square-root and remainder methods to detect the square part of $D$ before asking for a periodic expansion.
 
 ### 12.2 Pell equations
 
 The Pell equation
 
-\[
+$$
 x^2-Dy^2=N
-\]
+$$
 
-is a norm equation in `Q(√D)`. For `N=1`, powers of a fundamental unit generate solutions; for `N=-1`, a solution exists only for those `D` whose continued-fraction period has the appropriate parity. Generalized `N` can have several inequivalent solution classes, so a single “first solution” routine is not a complete description.
+is a norm equation in $\mathbb{Q}(\sqrt{D})$. For $N=1$, powers of a fundamental unit generate solutions; for $N=-1$, a solution exists only for those $D$ whose continued-fraction period has the appropriate parity. Generalized $N$ can have several inequivalent solution classes, so a single “first solution” routine is not a complete description.
 
-Sidef's `solve_pell(D,N=1)` is the full LMM-style solver added in 26.08; it returns fundamental solution classes and supports cases where `gcd(D,N) != 1`:
+Sidef's `solve_pell(D,N=1)` is the full LMM-style solver added in 26.08; it returns fundamental solution classes and supports cases where $\gcd(D,N) \ne 1$:
 
 ```ruby
 say solve_pell(2)          # fundamental solutions for x^2 - 2*y^2 = 1
@@ -1047,28 +1047,28 @@ say solve_pell(2, -1)      # fundamental solutions for x^2 - 2*y^2 = -1
 say solve_pell(13, 4)
 ```
 
-For `D=2`, `1+√2` has norm `−1`, not `+1`:
+For $D=2$, $1+\sqrt{2}$ has norm $-1$, not $+1$:
 
-\[
+$$
 N(1+\sqrt2)=1^2-2\cdot1^2=-1.
-\]
+$$
 
-Its square `3+2√2` has norm `+1`. The corresponding sequence of powers alternates the norm sign. This distinction matters when labelling the fundamental positive- or negative-Pell solution.
+Its square $3+2\sqrt{2}$ has norm $+1$. The corresponding sequence of powers alternates the norm sign. This distinction matters when labelling the fundamental positive- or negative-Pell solution.
 
 ### 12.3 Thue equations: know the bound
 
 Sidef 26.09 adds `solve_thue(D,k,N=1,bound=10^6,first_only=false)` for the binomial equation
 
-\[
+$$
 x^k-Dy^k=N,\qquad 1\le y\le \text{bound}.
-\]
+$$
 
 ```ruby
 say solve_thue(5, 4)          # [[3, 2]]: 3^4 - 5*2^4 = 1
 say solve_thue(2, 4, -1)      # [[1, 1]]
 ```
 
-This is a **bounded search**: for each `y` it tests whether `D*y^k+N` is a perfect k-th power. It is not a complete algorithm for arbitrary Thue equations, and an empty result proves only that no solution exists within the searched range. The POD notes a theorem that makes `first_only` safe for the stated special case `k≥3` and `N=±1`; do not generalize that guarantee.
+This is a **bounded search**: for each $y$ it tests whether $Dy^k+N$ is a perfect $k$-th power. It is not a complete algorithm for arbitrary Thue equations, and an empty result proves only that no solution exists within the searched range. The POD notes a theorem that makes `first_only` safe for the stated special case $k\ge 3$ and $N=\pm 1$; do not generalize that guarantee.
 
 ### 12.4 Sums of squares, cubes, and quadratic forms
 
@@ -1081,7 +1081,7 @@ say solve_quadratic_form(13, 97)         # x^2 + 13*y^2 = 97
 say primitive_pythagorean_triples(100)
 ```
 
-`sum_of_squares(n)` returns representations `n=x²+y²` under a fixed nonnegative ordering convention. `sum_of_cubes(n)` returns integer pairs solving `x³+y³=n`. `sum_of_polygonals(n,k)` finds representations as a sum of two k-gonal numbers. `primitive_pythagorean_triples(limit)` generates primitive triples under the documented perimeter bound.
+`sum_of_squares(n)` returns representations $n=x^2+y^2$ under a fixed nonnegative ordering convention. `sum_of_cubes(n)` returns integer pairs solving $x^3+y^3=n$. `sum_of_polygonals(n,k)` finds representations as a sum of two $k$-gonal numbers. `primitive_pythagorean_triples(limit)` generates primitive triples under the documented perimeter bound.
 
 For more general forms, use `solve_binary_quadratic_form` and `solve_ternary_quadratic_form` with their documented domain restrictions. The returned list is not necessarily a list of equivalence classes of forms; it is a list of integer representations in the convention of that routine.
 
@@ -1119,7 +1119,7 @@ say f % g                  # remainder
 say f.powmod(100, Polynomial([1, 0, 1]))
 ```
 
-For `divmod`, the quotient and remainder satisfy `f = q*g + r` and `deg(r)<deg(g)`. `//` returns the quotient alone. If polynomial division is not exact, `/` returns a `Fraction` representing a rational function rather than silently discarding the remainder.
+For `divmod`, the quotient and remainder satisfy $f = qg + r$ and $\deg(r)<\deg(g)$. `//` returns the quotient alone. If polynomial division is not exact, `/` returns a `Fraction` representing a rational function rather than silently discarding the remainder.
 
 ### 13.3 Calculus, evaluation, and roots
 
@@ -1133,7 +1133,7 @@ say f.eval(2)
 say f.compose(Polynomial([1, 1]))
 ```
 
-Evaluation uses Horner-style evaluation in the current implementation. `compose(g)` computes `f(g(x))`, whereas `eval(a)` substitutes a scalar value.
+Evaluation uses Horner-style evaluation in the current implementation. `compose(g)` computes $f(g(x))$, whereas `eval(a)` substitutes a scalar value.
 
 `newton_method(x0,df)` performs numerical Newton iteration. `roots` is a numerical root-finding routine: it can miss repeated roots and its output is not an exact algebraic certificate. For modular equations, use the exact modular root routine:
 
@@ -1141,7 +1141,7 @@ Evaluation uses Horner-style evaluation in the current implementation. `compose(
 say Polynomial([1, 0, -1]).roots_mod(7)
 ```
 
-`roots_mod(m)` returns all distinct residue classes solving `f(x) ≡ 0 (mod m)` under the documented implementation. This is often the right tool for local congruence conditions.
+`roots_mod(m)` returns all distinct residue classes solving $f(x) \equiv 0 \pmod m$ under the documented implementation. This is often the right tool for local congruence conditions.
 
 ### 13.4 GCD, Bézout identities, and square-free parts
 
@@ -1154,19 +1154,19 @@ var (d, u, v) = f.gcdext(g)
 say (u*f + v*g == d)
 ```
 
-In Sidef 26.09, `gcdext` returns five values `(g,u,v,a1,b1)`; destructuring the first three is sufficient for the Bézout identity. The remaining cofactors are described in the POD.
+In Sidef 26.09, `gcdext` returns five values $(g,u,v,a_1,b_1)$; destructuring the first three is sufficient for the Bézout identity. The remaining cofactors are described in the POD.
 
-Other structural methods include `content`, `primitive_part`, `normalize_to_monic`, `is_monic`, `is_squarefree`, and `squarefree_part`. For a polynomial over a characteristic-zero field, square-freeness is detected by `gcd(f,f')=1`. Over a field of positive characteristic, the derivative can vanish for nonconstant polynomials (for example `x^p`), so derivative-based checks must be interpreted in the coefficient field's characteristic.
+Other structural methods include `content`, `primitive_part`, `normalize_to_monic`, `is_monic`, `is_squarefree`, and `squarefree_part`. For a polynomial over a characteristic-zero field, square-freeness is detected by $\gcd(f,f')=1$. Over a field of positive characteristic, the derivative can vanish for nonconstant polynomials (for example $x^p$), so derivative-based checks must be interpreted in the coefficient field's characteristic.
 
 ### 13.5 `PolynomialMod`: polynomial quotients and coefficient fields
 
 `PolynomialMod` implements polynomial arithmetic with modular reduction. Its most common use is a quotient ring
 
-\[
+$$
 R[x]/(m(x)),
-\]
+$$
 
-where `m(x)` is a fixed modulus polynomial. The two coefficient arrays use descending degree order:
+where $m(x)$ is a fixed modulus polynomial. The two coefficient arrays use descending degree order:
 
 ```ruby
 # Q[x] / (x^2 + 1)
@@ -1181,7 +1181,7 @@ say a.modulus
 say a.to_poly
 ```
 
-The constructor's final argument is the modulus. Ordinarily it is a polynomial (either an array of coefficients or a `Polynomial` object). There is also an important scalar-modulus mode: when the final argument is a prime `p`, the object represents a polynomial in `GF(p)[x]`, with coefficients reduced modulo `p`:
+The constructor's final argument is the modulus. Ordinarily it is a polynomial (either an array of coefficients or a `Polynomial` object). There is also an important scalar-modulus mode: when the final argument is a prime $p$, the object represents a polynomial in $\mathrm{GF}(p)[x]$, with coefficients reduced modulo $p$:
 
 ```ruby
 # Polynomial arithmetic over GF(5)[x]; the scalar modulus is the coefficient modulus.
@@ -1191,13 +1191,13 @@ say f.factor_exp                       # factorization over GF(5)[x]
 
 This scalar-prime mode is specifically what enables the documented `factor` and `factor_exp` methods, which use finite-field polynomial factorization (Cantor–Zassenhaus). Those factorization methods require a scalar prime modulus; they do not factor polynomials in a quotient by a polynomial modulus.
 
-For an extension field such as `GF(p^n)`, the mathematical construction is `GF(p)[x]/(m(x))`, with `m` irreducible of degree `n`. The polynomial modulus alone does not impose coefficient reduction modulo `p`: coefficients supplied to the quotient construction must themselves belong to the intended coefficient field (for example, by using `Mod(c,p)` values). The POD's `GF(2^4)` example uses an irreducible polynomial and coefficients in `GF(2)`; preserve that coefficient-field condition when adapting it. A quotient over `Q` such as `Q[x]/(x²+1)` is a different algebra, isomorphic to `Q(i)`.
+For an extension field such as $\mathrm{GF}(p^n)$, the mathematical construction is $\mathrm{GF}(p)[x]/(m(x))$, with $m$ irreducible of degree $n$. The polynomial modulus alone does not impose coefficient reduction modulo $p$: coefficients supplied to the quotient construction must themselves belong to the intended coefficient field (for example, by using `Mod(c,p)` values). The POD's $\mathrm{GF}(2^4)$ example uses an irreducible polynomial and coefficients in $\mathrm{GF}(2)$; preserve that coefficient-field condition when adapting it. A quotient over $\mathbb{Q}$ such as $\mathbb{Q}[x]/(x^2+1)$ is a different algebra, isomorphic to $\mathbb{Q}(i)$.
 
 The quotient is a field only if the coefficient ring is a field and the modulus polynomial is irreducible over it. If the polynomial is reducible, the quotient generally has zero divisors and is not a field. Do not infer field structure merely from the class name.
 
 ### 13.6 Inverses and polynomial CRT
 
-An element `f mod m` is invertible exactly when `gcd(f,m)=1` in the relevant polynomial ring. Sidef computes an inverse using the extended Euclidean algorithm:
+An element $f \bmod m$ is invertible exactly when $\gcd(f,m)=1$ in the relevant polynomial ring. Sidef computes an inverse using the extended Euclidean algorithm:
 
 ```ruby
 var a = PolynomialMod([2, 1], [1, 0, 0, 1])
@@ -1217,7 +1217,7 @@ Sidef's algebraic types are practical representations for certain low-degree rin
 
 ### 14.1 `Gauss`: Gaussian integers
 
-`Gauss(a,b)` represents `a+bi` in `Z[i]`:
+`Gauss(a,b)` represents $a+bi$ in $\mathbb{Z}[i]$:
 
 ```ruby
 var z = Gauss(3, 4)
@@ -1232,30 +1232,30 @@ say z.is_coprime(Gauss(2, 1))
 
 The Gaussian norm is
 
-\[
+$$
 N(a+bi)=a^2+b^2,
-\]
+$$
 
-and is multiplicative. The units are `±1, ±i`. Since `Z[i]` is Euclidean with respect to the norm, it is a UFD and the Gaussian gcd/factorization routines are mathematically natural.
+and is multiplicative. The units are $\pm 1, \pm i$. Since $\mathbb{Z}[i]$ is Euclidean with respect to the norm, it is a UFD and the Gaussian gcd/factorization routines are mathematically natural.
 
-A Gaussian integer `a+bi` is Gaussian prime precisely in the following cases:
+A Gaussian integer $a+bi$ is Gaussian prime precisely in the following cases:
 
-1. one coordinate is zero and the absolute value of the other is a rational prime congruent to `3 mod 4`; or
-2. both coordinates are nonzero and `a²+b²` is a rational prime.
+1. one coordinate is zero and the absolute value of the other is a rational prime congruent to $3 \bmod 4$; or
+2. both coordinates are nonzero and $a^2+b^2$ is a rational prime.
 
-Thus `3` remains prime in `Z[i]`, while `5=(2+i)(2−i)` splits. The example `Gauss(3,2)` is prime because its norm is 13. The norm criterion “the norm is rational prime” is sufficient but, for a real rational integer embedded in `Z[i]`, the inert case needs the first clause above; norm alone does not detect every Gaussian prime.
+Thus $3$ remains prime in $\mathbb{Z}[i]$, while $5=(2+i)(2-i)$ splits. The example `Gauss(3,2)` is prime because its norm is 13. The norm criterion “the norm is rational prime” is sufficient but, for a real rational integer embedded in $\mathbb{Z}[i]$, the inert case needs the first clause above; norm alone does not detect every Gaussian prime.
 
-Useful methods include `norm`/`iabs`, `abs`, `conj`, `inv`, `gcd`, `gcd_norm`, `factor`, `factor_exp`, `divisors`, `is_prime`, `is_coprime`, `is_div`, `powmod`, and `invmod`. The quotient `a/b` may have rational real and imaginary parts; it need not remain in `Z[i]`.
+Useful methods include `norm`/`iabs`, `abs`, `conj`, `inv`, `gcd`, `gcd_norm`, `factor`, `factor_exp`, `divisors`, `is_prime`, `is_coprime`, `is_div`, `powmod`, and `invmod`. The quotient $a/b$ may have rational real and imaginary parts; it need not remain in $\mathbb{Z}[i]$.
 
 ### 14.2 `Quadratic`: a quadratic ring model
 
 `Quadratic(a,b,p,q)` represents
 
-\[
+$$
 \alpha=a+bt,\qquad t^2=p+qt,
-\]
+$$
 
-so `t` satisfies `t²−qt−p=0`. The parameters `p,q` determine the ring; arithmetic operations on elements must use the same pair `(p,q)`.
+so $t$ satisfies $t^2-qt-p=0$. The parameters $p,q$ determine the ring; arithmetic operations on elements must use the same pair $(p,q)$.
 
 ```ruby
 var alpha = Quadratic(3, 4, 1, 1)  # 3 + 4*t, t^2 = t + 1
@@ -1268,48 +1268,48 @@ say alpha.discriminant
 
 The algebraic formulas are
 
-\[
+$$
 \begin{aligned}
 \overline{a+bt}&=(a+bq)-bt,\\
 N(a+bt)&=a^2+abq-b^2p,\\
-\operatorname{Tr}(a+bt)&=2a+bq,\\
+\mathrm{Tr}(a+bt)&=2a+bq,\\
 \Delta&=q^2+4p.
 \end{aligned}
-\]
+$$
 
-The discriminant `q²+4p` is that of the defining monic quadratic polynomial. `roots` returns both roots of the defining polynomial; `to_n` evaluates at the principal root. `is_real_embedding` checks whether that root is real.
+The discriminant $q^2+4p$ is that of the defining monic quadratic polynomial. `roots` returns both roots of the defining polynomial; `to_n` evaluates at the principal root. `is_real_embedding` checks whether that root is real.
 
 ### 14.3 Choosing the integral basis of a quadratic field
 
-Let `d` be squarefree and `K=Q(√d)`. Its ring of integers is
+Let $d$ be squarefree and $K=\mathbb{Q}(\sqrt{d})$. Its ring of integers is
 
-\[
+$$
 \mathcal O_K=\begin{cases}
 \mathbb Z[\sqrt d],&d\equiv2,3\pmod4,\\
 \mathbb Z[(1+\sqrt d)/2],&d\equiv1\pmod4.
 \end{cases}
-\]
+$$
 
-The `Quadratic` parameters should match that integral generator if the computation is intended to take place in `O_K`.
+The `Quadratic` parameters should match that integral generator if the computation is intended to take place in $\mathcal{O}_K$.
 
-For `d≡2,3 mod 4`, use `t=√d`, so `t²=d`:
+For $d\equiv 2,3 \pmod 4$, use $t=\sqrt{d}$, so $t^2=d$:
 
 ```ruby
 var sqrt2 = Quadratic(0, 1, 2, 0)
 ```
 
-For `d≡1 mod 4`, use `t=(1+√d)/2`, which satisfies `t²=t+(d−1)/4`:
+For $d\equiv 1 \pmod 4$, use $t=(1+\sqrt{d})/2$, which satisfies $t^2=t+(d-1)/4$:
 
 ```ruby
 # O_Q(sqrt(5)) = Z[(1+sqrt(5))/2]
 var phi = Quadratic(0, 1, 1, 1)
 ```
 
-For general `p,q`, the class represents the ring defined by the relation; it does not infer or certify that the ring is the maximal order. Its discriminant is the polynomial discriminant `q²+4p`. To study a particular number field rigorously, first identify its fundamental discriminant and integral basis, then select matching `p,q`.
+For general $p,q$, the class represents the ring defined by the relation; it does not infer or certify that the ring is the maximal order. Its discriminant is the polynomial discriminant $q^2+4p$. To study a particular number field rigorously, first identify its fundamental discriminant and integral basis, then select matching $p,q$.
 
 ### 14.4 Norms, units, gcds, and associates
 
-The norm is multiplicative and maps a quadratic element to an ordinary `Number`. When the ring is the full ring of integers and the norm is being used to test units, `|N(α)|=1` is equivalent to `α` being a unit. Sidef exposes `norm`, `trace`, `conj`, `inv`, `is_unit`, `is_associate`, `gcd`, `lcm`, and `is_coprime`.
+The norm is multiplicative and maps a quadratic element to an ordinary `Number`. When the ring is the full ring of integers and the norm is being used to test units, $|N(\alpha)|=1$ is equivalent to $\alpha$ being a unit. Sidef exposes `norm`, `trace`, `conj`, `inv`, `is_unit`, `is_associate`, `gcd`, `lcm`, and `is_coprime`.
 
 ```ruby
 var t = Quadratic(0, 1, 1, 1)
@@ -1324,7 +1324,7 @@ The Euclidean `divmod` chooses a quotient by rounding to a nearby element so as 
 
 ### 14.5 Pell equations and units
 
-For `d>0`, a solution to `x²−dy²=±1` is a unit `x+y√d` in the quadratic order. Once a fundamental unit is known, powers generate the unit group up to sign in the real quadratic field. For `d=2`, the unit `1+√2` has norm `−1`; its square `3+2√2` has norm `+1`:
+For $d>0$, a solution to $x^2-dy^2=\pm 1$ is a unit $x+y\sqrt{d}$ in the quadratic order. Once a fundamental unit is known, powers generate the unit group up to sign in the real quadratic field. For $d=2$, the unit $1+\sqrt{2}$ has norm $-1$; its square $3+2\sqrt{2}$ has norm $+1$:
 
 ```ruby
 var u = Quadratic(1, 1, 2, 0)  # 1 + sqrt(2)
@@ -1337,35 +1337,35 @@ Use `solve_pell(d,N)` when the goal is to solve a norm equation. Use `Quadratic`
 
 ### 14.6 Splitting of rational primes
 
-For a quadratic field with fundamental discriminant `D`, an unramified rational prime `p` splits or remains inert according to the Kronecker symbol:
+For a quadratic field with fundamental discriminant $D$, an unramified rational prime $p$ splits or remains inert according to the Kronecker symbol:
 
-\[
+$$
 \left(\frac Dp\right)=
 \begin{cases}
 +1,&p\text{ splits},\\
 -1,&p\text{ is inert},
 \end{cases}
-\]
+$$
 
-and primes dividing `D` ramify. In Sidef:
+and primes dividing $D$ ramify. In Sidef:
 
 ```ruby
 var D = coredisc(5)
 say kronecker(D, 11)       # splitting character at 11
 ```
 
-For `Q(i)`, the familiar rule is: `2` ramifies, primes `p≡1 mod 4` split, and primes `p≡3 mod 4` remain inert. The splitting of `p` can also be studied by factoring the minimal polynomial of an integral generator modulo `p`; repeated roots correspond to ramification when the prime divides the discriminant.
+For $\mathbb{Q}(i)$, the familiar rule is: $2$ ramifies, primes $p\equiv 1 \pmod 4$ split, and primes $p\equiv 3 \pmod 4$ remain inert. The splitting of $p$ can also be studied by factoring the minimal polynomial of an integral generator modulo $p$; repeated roots correspond to ramification when the prime divides the discriminant.
 
 A useful computational workflow is:
 
 1. compute the fundamental discriminant (e.g. `coredisc(d)`);
 2. evaluate `kronecker(D,p)` for unramified primes;
-3. solve the corresponding polynomial congruence modulo `p` when explicit residue roots are needed;
+3. solve the corresponding polynomial congruence modulo $p$ when explicit residue roots are needed;
 4. verify the norm or factorization in the chosen ring.
 
 ### 14.7 Eisenstein integers and cyclotomic examples
 
-The Eisenstein integers use `ω=(-1+√−3)/2`, satisfying `ω²+ω+1=0`. In Sidef this is `Quadratic(0,1,-1,-1)`:
+The Eisenstein integers use $\omega=(-1+\sqrt{-3})/2$, satisfying $\omega^2+\omega+1=0$. In Sidef this is `Quadratic(0,1,-1,-1)`:
 
 ```ruby
 var w = Quadratic(0, 1, -1, -1)
@@ -1373,9 +1373,9 @@ say (w**2 + w + 1)      # 0
 say w.norm               # 1
 ```
 
-This ring is the ring of integers of `Q(√−3)` and has six units. It is the natural setting for norms of the form `a²−ab+b²` and for the factorization behavior of primes in the Eisenstein integers.
+This ring is the ring of integers of $\mathbb{Q}(\sqrt{-3})$ and has six units. It is the natural setting for norms of the form $a^2-ab+b^2$ and for the factorization behavior of primes in the Eisenstein integers.
 
-Cyclotomic polynomials are available through `cyclotomic(n)` and `cyclotomicmod(n,m)`. A primitive `n`-th root of unity satisfies `Φ_n(ζ_n)=0`; consequently, `Q[x]/(Φ_n(x))` gives a standard quotient representation of the cyclotomic field `Q(ζ_n)`. For example, `Φ_3(x)=x²+x+1` produces the Eisenstein relation, while `Φ_4(x)=x²+1` produces `Q(i)`.
+Cyclotomic polynomials are available through `cyclotomic(n)` and `cyclotomicmod(n,m)`. A primitive $n$-th root of unity satisfies $\Phi_n(\zeta_n)=0$; consequently, $\mathbb{Q}[x]/(\Phi_n(x))$ gives a standard quotient representation of the cyclotomic field $\mathbb{Q}(\zeta_n)$. For example, $\Phi_3(x)=x^2+x+1$ produces the Eisenstein relation, while $\Phi_4(x)=x^2+1$ produces $\mathbb{Q}(i)$.
 
 ```ruby
 say cyclotomic(3)
@@ -1391,12 +1391,12 @@ A quotient by a cyclotomic polynomial represents the field as a polynomial resid
 
 ## 15. Quaternions and norm identities
 
-`Quaternion(a,b,c,d)` represents `a+bi+cj+dk`, with the Hamilton relations
+`Quaternion(a,b,c,d)` represents $a+bi+cj+dk$, with the Hamilton relations
 
-\[
+$$
 i^2=j^2=k^2=ijk=-1,
 \qquad ij=k=-ji.
-\]
+$$
 
 Multiplication is **not commutative**:
 
@@ -1411,11 +1411,11 @@ say a.conj
 say (a*a.conj)
 ```
 
-The norm is `a²+b²+c²+d²` (the squared magnitude), conjugation negates the three imaginary coefficients, and the norm is multiplicative:
+The norm is $a^2+b^2+c^2+d^2$ (the squared magnitude), conjugation negates the three imaginary coefficients, and the norm is multiplicative:
 
-\[
+$$
 N(q_1q_2)=N(q_1)N(q_2).
-\]
+$$
 
 This identity gives Euler's four-square composition law: the product of two integers represented as sums of four squares is again a sum of four squares. Sidef's quaternion type is useful for constructing and verifying these identities. The class also supplies arithmetic, powers, component access (`a`, `b`, `c`, `d`, `parts`, `reals`), `abs`, `norm`, `conj`, `inv`, `sgn`, `powmod`, `invmod`, and coprimality helpers.
 
@@ -1474,9 +1474,9 @@ The current `Number` API includes:
 
 For example, the identity
 
-\[
+$$
 B(x,y)=\frac{\Gamma(x)\Gamma(y)}{\Gamma(x+y)}
-\]
+$$
 
 can be checked numerically at elevated precision:
 
@@ -1524,7 +1524,7 @@ say hclassno(23)       # Hurwitz–Kronecker class number
 say ellcard(1, 1, 101) # number of points on y² = x³ + x + 1 over F_101
 ```
 
-`hclassno(n)` computes the Hurwitz–Kronecker class number according to the conventions in its POD entry; it should not be casually identified with the ordinary class number of every quadratic order without checking the normalization and discriminant convention. `ellcard(A,B,p)` counts points on the short Weierstrass curve `y² = x³ + A*x + B` over the finite field of prime order `p`; ensure the curve is nonsingular and the arguments satisfy the documented assumptions.
+`hclassno(n)` computes the Hurwitz–Kronecker class number according to the conventions in its POD entry; it should not be casually identified with the ordinary class number of every quadratic order without checking the normalization and discriminant convention. `ellcard(A,B,p)` counts points on the short Weierstrass curve $y^2 = x^3 + Ax + B$ over the finite field of prime order $p$; ensure the curve is nonsingular and the arguments satisfy the documented assumptions.
 
 ### 16.5 Numerical versus exact work
 
@@ -1589,7 +1589,7 @@ Other related routines include `multiplicative_partitions(n)`, which concerns fa
 
 ### 17.4 Frobenius and additive representation problems
 
-`frobenius_number(a,b,...)` computes the Frobenius number for a set of positive generators under its documented coprimality assumptions. For two coprime positive integers this has the closed form `ab-a-b`; for larger sets the computation is more substantial.
+`frobenius_number(a,b,...)` computes the Frobenius number for a set of positive generators under its documented coprimality assumptions. For two coprime positive integers this has the closed form $ab-a-b$; for larger sets the computation is more substantial.
 
 Sidef also provides representation functions such as `sum_of_squares`, `sum_of_cubes`, `sum_of_polygonals`, and `primitive_pythagorean_triples`. See [Section 12](#12-continued-fractions-and-diophantine-equations) for quadratic-form solvers.
 
@@ -1705,8 +1705,8 @@ Choose the operation that matches the mathematical definition in the algorithm. 
 
 ### 19.3 `pi` and `tau` are overloaded names
 
-- `pi(n)` is the prime-counting function; `Num.pi` is π.
-- `tau(n)` is the divisor-count function; `Num.tau` is 2π.
+- `pi(n)` is the prime-counting function; `Num.pi` is $\pi$.
+- `tau(n)` is the divisor-count function; `Num.tau` is $2\pi$.
 
 Use the explicit `primepi(n)` and `sigma0(n)` names in documentation or code where ambiguity would be distracting.
 
@@ -1716,7 +1716,7 @@ Do not substitute `udivisors`, `squarefree_divisors`, `powerfree_divisors`, `pri
 
 ### 19.5 A quadratic element is not automatically an algebraic integer in the maximal order
 
-`Quadratic(a,b,p,q)` models the order generated by a root of `t²-q*t-p`. It does not silently change basis to the maximal ring of integers. In a quadratic field `Q(√d)` with squarefree `d`, the familiar integral basis is `1,√d` for `d ≡ 2,3 (mod 4)` and `1,(1+√d)/2` for `d ≡ 1 (mod 4)`. Choose the generator accordingly before interpreting divisibility or factorization as statements in the full ring of integers.
+`Quadratic(a,b,p,q)` models the order generated by a root of $t^2-qt-p$. It does not silently change basis to the maximal ring of integers. In a quadratic field $\mathbb{Q}(\sqrt{d})$ with squarefree $d$, the familiar integral basis is $1,\sqrt{d}$ for $d \equiv 2,3 \pmod 4$ and $1,(1+\sqrt{d})/2$ for $d \equiv 1 \pmod 4$. Choose the generator accordingly before interpreting divisibility or factorization as statements in the full ring of integers.
 
 ### 19.6 Norm primality is only a sufficient element-primality test
 
@@ -1728,7 +1728,7 @@ In the `Quadratic` POD, `is_prime` is based on the absolute norm being a rationa
 
 ### 19.8 A bounded Diophantine search is not a complete solver
 
-`solve_thue(D,k,N,bound,...)` searches the documented bounded range of `y`; an empty result only excludes solutions within that bound. Do not state that the general Thue equation has no solution based solely on a bounded search.
+`solve_thue(D,k,N,bound,...)` searches the documented bounded range of $y$; an empty result only excludes solutions within that bound. Do not state that the general Thue equation has no solution based solely on a bounded search.
 
 ### 19.9 Validate every computed identity independently
 
@@ -1787,7 +1787,7 @@ This section is an index, not a substitute for the individual POD signatures. It
 | Pseudoprime generators | `fermat_psp`, `fermat_psp_each`, `squarefree_fermat_psp`, `squarefree_fermat_psp_each`, `squarefree_strong_fermat_psp`, `squarefree_strong_fermat_psp_each`, `strong_fermat_psp_each` |
 | Composite prime-like families | `is_carmichael`, `carmichael`, `carmichael_each`, `carmichael_strong_fermat`, `carmichael_strong_fermat_each`, `is_lucas_carmichael`, `lucas_carmichael`, `lucas_carmichael_each`, `is_imprimitive_carmichael` |
 | Almost-primes | `is_almost_prime`, `almost_primes`, `almost_primes_each`, `almost_prime_count`, `almost_prime_sum`, `almost_prime_divisors`, `next_almost_prime`, `prev_almost_prime`, `nth_almost_prime`, `squarefree_almost_primes`, `squarefree_almost_primes_each`, `squarefree_almost_prime_count`, `squarefree_almost_prime_sum`, `next_squarefree_almost_prime`, `prev_squarefree_almost_prime`, `nth_squarefree_almost_prime` |
-| Fixed-Ω primes | `is_omega_prime`, `omega_primes`, `omega_primes_each`, `omega_prime_count`, `omega_prime_sum`, `omega_prime_divisors`, `next_omega_prime`, `prev_omega_prime`, `nth_omega_prime` |
+| Fixed-$\Omega$ primes | `is_omega_prime`, `omega_primes`, `omega_primes_each`, `omega_prime_count`, `omega_prime_sum`, `omega_prime_divisors`, `next_omega_prime`, `prev_omega_prime`, `nth_omega_prime` |
 | Other structured factors | `is_semiprime`, `semiprimes`, `semiprimes_each`, `semiprime`, `semiprime_count`, `semiprime_sum`, `next_semiprime`, `prev_semiprime`, `squarefree_semiprimes`, `squarefree_semiprimes_each`, `squarefree_semiprime_count`, `squarefree_semiprime_sum`, `next_squarefree_semiprime`, `prev_squarefree_semiprime`, `is_prime_power`, `prime_powers`, `prime_powers_each`, `prime_power`, `prime_power_count`, `prime_power_sum`, `next_prime_power`, `prev_prime_power`, `nth_prime_power`, `sphenic`, `sphenic_each`, `sphenic_count`, `next_sphenic`, `prev_sphenic`, `nth_sphenic` |
 | Primorials and forms | `pn_primorial`, `lnsuperprimorial`, `linear_forms_primes`, `prime_root` |
 
@@ -1827,7 +1827,7 @@ The `Number` POD also groups a large collection of methods for generating, count
 - **Perfect powers and integer shape:** `is_pow`, `is_power_of`, `perfect_power`, `perfect_power_count`, `perfect_power_sum`, `next_perfect_power`, `nth_perfect_power`, `next_pow`, `power_count`, `power_sum`, `power_part`, `cube_part`, `primitive_part`, `difference_of_squares`, `difference_of_cubes`.
 - **Other classifications and transforms:** `is_even`, `is_odd`, `is_between`, `is_cyclic`, `is_fundamental`, `is_ntf`, `is_palindrome`, `is_pandigital`, `is_smith`, `is_square`, `is_cube`, `is_squarefree_almost_prime`, `is_squarefree_semiprime`, `is_nonpowerfree`, `nonpowerfree`, `nonpowerfree_each`, `nonpowerfree_count`, `nonpowerfree_sum`, `noncubefree`, `noncubefree_each`, `noncubefree_count`, `noncubefree_sum`, `nonsquarefree`, `nonsquarefree_each`, `nonsquarefree_count`, `nonsquarefree_sum`, `next_noncubefree`, `nth_noncubefree`, `next_nonpowerfree`, `nth_nonpowerfree`, `next_nonsquarefree`, `nth_nonsquarefree`, `fibonorial`, `primorial`, `pn_primorial`, `lnsuperprimorial`.
 
-Many of these methods accept a restriction parameter (for example, a smoothness bound or a power exponent) and have generator, counting, summatory, predecessor/successor, or nth-term variants. Consult the method-specific POD before relying on an assumed default or interpreting a bound as inclusive.
+Many of these methods accept a restriction parameter (for example, a smoothness bound or a power exponent) and have generator, counting, summatory, predecessor/successor, or $n$-th-term variants. Consult the method-specific POD before relying on an assumed default or interpreting a bound as inclusive.
 
 ### 20.5 Modular arithmetic and residue theory
 
@@ -1881,7 +1881,7 @@ The complex-number API includes `complex`, `i`, `re`, `im`, `arg`, `conj`, `norm
 | `Complex` | arbitrary-precision complex arithmetic, conjugation, components, absolute value, argument, and analytic functions |
 | `Fraction` | `nu`, `de`, `nude`, `parts`, `as_mixed`, `reduce`, `mediant`, `to_n`, `lift`, `pretty`, `to_s` |
 
-For `PolynomialMod`, the last constructor argument may be either a polynomial modulus (quotient-ring mode) or a scalar prime (coefficient arithmetic in `GF(p)[x]`). Its `factor` and `factor_exp` routines specifically require the scalar-prime mode. The full class POD also documents inherited polynomial methods, coefficient-order conventions, and compatibility requirements when combining operands.
+For `PolynomialMod`, the last constructor argument may be either a polynomial modulus (quotient-ring mode) or a scalar prime (coefficient arithmetic in $\mathrm{GF}(p)[x]$). Its `factor` and `factor_exp` routines specifically require the scalar-prime mode. The full class POD also documents inherited polynomial methods, coefficient-order conventions, and compatibility requirements when combining operands.
 
 ---
 
