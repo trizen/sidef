@@ -32,10 +32,11 @@
 18. [Hashes (Dictionaries)](#18-hashes-dictionaries)
 19. [String Operations](#19-string-operations)
 20. [Working with Files](#20-working-with-files)
-21. [Error Handling](#21-error-handling)
-22. [A Taste of Sidef's Math Powers](#22-a-taste-of-sidefs-math-powers)
-23. [Beginner Projects to Try](#23-beginner-projects-to-try)
-24. [Where to Learn More](#24-where-to-learn-more)
+21. [Error Handling and Parser Messages](#21-error-handling-and-parser-messages)
+22. [The REPL in Depth](#22-the-repl-in-depth)
+23. [A Taste of Sidef's Math Powers](#23-a-taste-of-sidefs-math-powers)
+24. [Beginner Projects to Try](#24-beginner-projects-to-try)
+25. [Where to Learn More](#25-where-to-learn-more)
 
 ---
 
@@ -205,9 +206,17 @@ sidef -e 'say (2 ** 10)'
 sidef -e 'say 5.primes'
 ```
 
+### Check the syntax without running
+
+Use `-C` to parse a script without executing it. The parser reports the first syntax error it finds (see [Section 21](#21-error-handling-and-parser-messages)):
+
+```bash
+sidef -C hello.sf    # prints "hello.sf syntax OK" when the code is valid
+```
+
 ### The interactive REPL
 
-Run `sidef` with no arguments to enter the interactive prompt, where you type expressions and see results immediately:
+Run `sidef` with no arguments (or `sidef -i`) to enter the interactive prompt, where you type code and see the result of every line immediately:
 
 ```
 $ sidef
@@ -226,7 +235,9 @@ Type "help", "copyright" or "license" for more information.
 >
 ```
 
-The REPL is great for exploring the language and testing ideas. Press `Ctrl+D` or type `exit` to quit.
+Every result is numbered (`#1`, `#2`, ...), and you can use those numbers in later lines, as in `#3.reverse` above. Press `Ctrl+D` on an empty line, or type `quit`, `exit` or `q`, to leave.
+
+The REPL is great for exploring the language and testing ideas. It can do much more than shown here — multi-line input, tab completion, a persistent history, loading and saving files — all explained in [Section 22](#22-the-repl-in-depth).
 
 ### Try it online
 
@@ -249,6 +260,15 @@ say "Hello!"    # Comments can go at the end of a line too.
 */
 say "After the comment block."
 ```
+
+There is also an **embedded comment**, written as `#` followed by a backtick and a bracketed text. It can sit in the middle of an expression:
+
+```ruby
+say (1 + #`(just one) 2)    # 3
+say (1 + #`[or a pair of square brackets] 2)
+```
+
+> 📝 **Note:** In the [REPL](#22-the-repl-in-depth), a `#` followed by a number (like `#3`) is not a comment: it refers to the 3rd result. A `#` followed by a space is still a normal comment.
 
 > 💡 **Good habit:** Write comments to explain *why* your code does something, not just *what* it does. Your future self will thank you.
 
@@ -335,6 +355,29 @@ do {
 
 say x              # o  (back to outer x)
 ```
+
+---
+
+### Declare Before Use
+
+Sidef's parser reads your program from top to bottom, and it checks every name **while parsing**, before anything runs. A variable must be declared before the line that uses it; otherwise, the parser stops with an error and suggests similar names:
+
+```ruby
+var count = 1
+say conut        # Error: variable <conut> is not declared in the current scope
+                 # [?] Did you mean: count
+```
+
+Two other things the parser reports as warnings (the program still runs):
+
+```ruby
+x = 5            # [WARNING] Implicit declaration of global variable `x`
+var unused = 3   # [WARNING] var 'unused' has been declared, but not used again
+```
+
+Always declare variables with `var`. If you intentionally want an unused variable, start its name with an underscore (`var _unused = 3`) to silence the warning.
+
+> 📝 **Note:** In the [REPL](#22-the-repl-in-depth) both warnings are turned off, and `x = 5` simply creates a variable — convenient for quick experiments.
 
 ---
 
@@ -659,10 +702,23 @@ var a = 255          # decimal
 var b = 0xff         # hexadecimal (same value: 255)
 var c = 0b11111111   # binary      (same value: 255)
 var d = 0377         # octal       (same value: 255)
+var e = 0o377        # octal, with the explicit prefix
 
 # Underscores make large numbers readable
 var million = 1_000_000
 var big     = 1_234_567_890
+```
+
+### Other number formats
+
+The parser also understands scientific notation, imaginary numbers and superscript exponents:
+
+```ruby
+say 1.5e3       # 1500   (scientific notation)
+say 3.14f       # 3.14   (an explicit floating-point number, not an exact fraction)
+say (2i * 2i)   # -4     (2i is an imaginary number)
+say 5²          # 25     (superscript digits are exponents: 5**2)
+say 2¹⁰         # 1024
 ```
 
 ### Decimal numbers (exact rational arithmetic)
@@ -765,11 +821,36 @@ multi-line string.
 No interpolation here.
 END
 
+var name = "Alice"
+
 var greeting = <<-"END"
     Hello, #{name}!
     Welcome to Sidef.
     END
 ```
+
+The `<<-` form removes the common indentation, so the text can be indented together with the code. A plain `<<END` (or `<<"END"`) interpolates variables, while `<<'END'` does not.
+
+### Quote operators and delimiters
+
+When a string contains many quotes, pick another delimiter with a **quote operator**. After `%q`, `%Q`, `%w`, `%i`, `%r`, `%f` or `%x`, any bracket pair (or any punctuation character) works as the delimiter:
+
+| Syntax | Meaning | Example |
+|--------|---------|---------|
+| `%q(...)` | string, no interpolation | `%q(it's "quoted" #{no})` |
+| `%Q(...)` | string, with interpolation | `%Q(Hello, #{name})` |
+| `%w(...)` | array of words | `%w(a b c)` → `["a", "b", "c"]` |
+| `%i(...)` | array of integers | `%i(1 2 3)` → `[1, 2, 3]` |
+| `%r(...)` | regular expression | `%r(^\d+$)` |
+| `%f(...)` | file object | `%f(/tmp/data.txt)` |
+| `%x(...)` | run a shell command | `%x(echo hi)` → `"hi\n"` |
+
+```ruby
+say %q[single 'quotes' and "double quotes" inside]
+say %w{red green blue}
+```
+
+The parser reports an unterminated string (a missing closing quote or bracket) as an error, pointing at the place where the string started.
 
 ---
 
@@ -1812,7 +1893,7 @@ File("shopping.txt").open_r.each { |line|
 
 ---
 
-## 21. Error Handling
+## 21. Error Handling and Parser Messages
 
 Use `try` and `catch` to handle errors gracefully:
 
@@ -1853,9 +1934,359 @@ assert_ne(x, 0, "x must not be zero")
 
 If an assertion fails, the program stops with a clear message.
 
+### Two kinds of errors
+
+Sidef reports problems at two different moments:
+
+| Kind | When | What happens | Can `try`/`catch` handle it? |
+|------|------|--------------|------------------------------|
+| **Syntax error** | while the **parser** reads your code, before anything runs | nothing is executed; you get a detailed message | no — fix the code |
+| **Runtime error** | while the program is running (`die`, calling a missing method, ...) | the program stops, unless caught | yes |
+
+```ruby
+class Foo { method bar { 1 } }
+
+try { Foo().baz }                              # a runtime error...
+catch { |err| say "caught: #{err}" }           # ...that can be caught
+# caught: [AUTOLOAD] Undefined method `Foo#baz' called from Runtime#__ANON__()
+# [?] Did you mean: bar
+```
+
+### Reading a syntax error
+
+Because the parser checks the whole program first, a typo on the last line is reported before the first line runs. Here is a typical message:
+
+```
+Your code needs more coffee. Or maybe you do.
+
+File : script.sf
+Line : 2 : 5
+Error: variable <conut> is not declared in the current scope
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+say conut
+    ^
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+[?] Did you mean: count
+```
+
+- The first line is a random, light-hearted remark — it is only decoration and changes from run to run.
+- `File` and `Line : 2 : 5` give the file, the line, and the column of the error.
+- `Error:` explains the problem (and sometimes adds a reason after a comma).
+- The line of code is shown with a `^` pointing to the exact position.
+- `[!] Hint:` gives a suggestion for a frequent mistake, and `[?] Did you mean:` lists similar names that exist (variables, keywords and built-in classes).
+
+### Common messages
+
+| Message | Usual cause |
+|---------|-------------|
+| `variable <x> is not declared in the current scope` | a typo, or the variable is declared in another block, or after its first use |
+| `unbalanced parenthesis, the '(' opened here has no matching ')'` | a missing closing bracket — the `^` marks the **opening** one |
+| `unbalanced right bracket, unexpected ']'` | a closing bracket with no opener, or the wrong kind of bracket |
+| `can't find the quoted string terminator` | a string that is never closed |
+| `unknown keyword` | a word from another language, such as `elif` |
+| `can't find the block of the 'for' loop` | the `{...}` after a method call was taken as that method's block; put the loop expression in parentheses: `for x in (a.map) {...}` |
+
+The parser knows the habits of programmers coming from other languages, and answers with a hint:
+
+```
+let x = 5        # [!] Hint: to declare a variable, use: var name = value
+def foo() { }    # [!] Hint: to declare a function, use: func name(args) {...}
+x = undef        # [!] Hint: the undefined value is written `nil`
+if (a) {...} elif (b) {...}    # [!] Hint: use `elsif` (or `else if`) instead
+```
+
+> 💡 **Tip:** When there are several errors, fix only the **first** one and run again — the later ones are often a consequence of it.
+
+### Warnings
+
+A warning does not stop the program, but it points at code that is probably a mistake:
+
+```
+[WARNING] var 'unused' has been declared, but not used again at script.sf line 1
+[WARNING] Implicit declaration of global variable `x` at script.sf line 4
+```
+
+Use `sidef -w script.sf` to print a stack backtrace with every warning, or `sidef -W script.sf` to treat warnings as fatal errors.
+
+### Checking a file without running it
+
+```bash
+sidef -C script.sf    # script.sf syntax OK
+```
+
+This is a quick way to find syntax errors in a long script, without running (or waiting for) anything.
+
 ---
 
-## 22. A Taste of Sidef's Math Powers
+## 22. The REPL in Depth
+
+The **REPL** (Read-Eval-Print Loop) reads a piece of code, evaluates it, prints the result, and waits for the next one. Section 4 showed the basics; this section covers everything else. The REPL is the fastest way to learn Sidef: try a method, look at the result, and adjust.
+
+### Starting and leaving
+
+```bash
+sidef               # start the REPL
+sidef -i            # same thing, with the explicit flag
+sidef -i lib.sf     # run lib.sf first, then continue interactively
+sidef -P 100 -i     # the usual options work too (here: 100 bits of precision)
+```
+
+When the prompt `>` appears, type any Sidef code and press Enter. To leave, type `quit`, `exit` or `q`, or press `Ctrl+D` on an empty line.
+
+> ⚠️ **Warning:** `Ctrl+C` does not just cancel the current line — it terminates the whole session, together with all your variables. Use `# save` (below) to keep your work.
+
+### Reading the results
+
+Every value that a line produces is printed as `#N = value`, where `N` is the number of the result:
+
+```
+> 2 ** 100
+#1 = 1267650600228229401496703205376
+> "hello".uc
+#2 = "HELLO"
+> 3.14
+#3 = 157/50
+> sqrt(2)
+#4 = 1.41421356237309504880168872420969807856967187538f
+> [1, 2, 3].map { _ * 2 }
+#5 = [2, 4, 6]
+> (1, 2, 3)
+#6 = (1, 2, 3)
+> nil
+#7 = nil
+```
+
+The values are printed in their *code form*, which is what you would type to create them:
+
+- strings are quoted, so `"7"` and `7` are easy to tell apart;
+- decimals are exact fractions (`3.14` is `157/50`), as explained in [Section 7](#7-numbers);
+- **floating-point** results end with an `f` (`sqrt(2)` above), so you can tell exact from approximate values at a glance;
+- a line that produces several values shows them in parentheses.
+
+A statement that prints something, like `say`, prints its output first, and then its own result (which is `true`):
+
+```
+> say "hi"
+hi
+#8 = true
+```
+
+**Hiding a result.** End a line with a semicolon, and the result is not printed:
+
+```
+> var big = 2 ** 1000;
+> big.len
+#10 = 302
+```
+
+> 📝 **Note:** A hidden result still gets a number (above, `var big = ...;` was `#9`), so the numbering never changes depending on the semicolon. Function and class declarations also produce a value; end them with `;` to keep the screen clean.
+
+### Reusing results: `#N`
+
+Write `#N` to use the N-th result in a new line. A negative number counts from the end, so `#-1` is the last result:
+
+```
+> 10.primes
+#1 = [2, 3, 5, 7]
+> #1.reverse
+#2 = [7, 5, 3, 2]
+> #-1.sum
+#3 = 17
+> #1 + #2
+#4 = [2, 3, 5, 7, 7, 5, 3, 2]
+> #99
+Error: invalid reference to the value #99, the history has 4 values
+```
+
+Because the REPL's own parser understands `#N`, it works anywhere an expression is allowed (and it is not a comment, as long as a digit follows the `#`). It does not exist in script files.
+
+### Variables, functions and classes persist
+
+Everything you declare at the top level stays available in the following lines:
+
+```
+> var x = 42
+#1 = 42
+> var y = (x + 10)
+#2 = 52
+> func double(n) { n * 2 };
+> double(x)
+#4 = 84
+> class Rect(w, h) { method area { w * h } };
+> Rect(3, 4).area
+#6 = 12
+```
+
+Behind the scenes, the parser turns the top-level declarations (`var`, `const`, `static`, `define`) into global variables, so they survive from one line to the next. Variables declared **inside a block** are still lexical, exactly as in a script:
+
+```
+> { var t = 1 };
+> t
+Error: variable <t> is not declared in the current scope
+```
+
+Two conveniences of the REPL that a script does not have:
+
+- You can create a variable with a plain assignment (`x = 5`), without any warning.
+- Unused variables are not reported.
+
+You can also redeclare a variable with the same name, to start over with a new value.
+
+> ⚠️ **Heads-up:** The words `help`, `reset`, `quit`, `exit`, `q`, `copyright` and `license` are REPL commands. If you declare a variable with one of these names (for example `var q = 5`), the variable is used when you type its name; otherwise, the command runs.
+
+### Multi-line input
+
+You do not need a special mode for multi-line code. After each line, the **parser decides if the code is complete**. If it ended in the middle of something — inside an open bracket, a block, a string or a heredoc, or right after an operator — the REPL asks for another line, and the prompt changes from `> ` to a blank continuation prompt:
+
+```
+> func factorial(n) {
+      n == 0 ? 1 : n * factorial(n - 1)
+  };
+> factorial(20)
+#2 = 2432902008176640000
+> [1, 2, 3].map { |n|
+      n ** 2
+  }
+#3 = [1, 4, 9]
+> 1 +
+  2
+#4 = 3
+> var s = "first line
+  second line"
+#5 = "first line\nsecond line"
+```
+
+With the GNU readline library installed, the new line is even pre-indented according to the depth of the open brackets (set `SIDEF_REPL_INDENT=0` to turn this off).
+
+A multi-line input is evaluated as one unit, and it is stored as **one entry** in the history.
+
+If the code contains a real mistake (not just a missing piece), the REPL reports the error right away and forgets everything the failed code declared (the messages below are shortened to the `Error:` line):
+
+```
+> var a = 1; oops
+Error: variable <oops> is not declared in the current scope
+> a
+Error: variable <a> is not declared in the current scope
+```
+
+A *runtime* error (`die`, a missing method, ...) is printed too, and the session continues:
+
+```
+> die "boom"
+boom at -i line 1
+> 1 + 1
+#6 = 2
+```
+
+### Tab completion
+
+Press `Tab` to complete what you are typing (this needs the `Term::ReadLine::Gnu` Perl module; without it, the REPL still works, but without completion):
+
+| You type | Result |
+|----------|--------|
+| `dou<Tab>` | names visible in the current scope: your variables and functions, keywords, built-in classes |
+| `Arra<Tab>` | `Array` |
+| `retur<Tab>` | `return` |
+| `rese<Tab>` | `reset` (the REPL commands are completed too) |
+| `x.is_pr<Tab>` | the **methods** of the value of `x` (also works for classes, like `Num.`, and for literals) |
+| `"/tmp/da<Tab>` | file names, when the cursor is inside a string |
+| `\pi<Tab>` | `π` — LaTeX-style names become Unicode symbols |
+
+Other symbols work the same way: `\alpha` → `α`, `\le` → `≤`, `\sqrt` → `√`, `\infty` → `∞`, `\in` → `∈`. Pressing `Tab` twice lists all the possible completions.
+
+### History
+
+- Use the `↑` and `↓` keys to move through the previous lines. A multi-line input comes back as a single entry, so you can fix a long definition and run it again.
+- `Ctrl+R` searches the history (a GNU readline feature).
+- The history is saved between sessions in the file `sidef_history.txt`, in the configuration directory of Sidef (`~/.config/sidef/` by default; you can change it with the `SIDEF_CONFIG_DIR` environment variable).
+
+> 📝 **Note:** The history of *lines* (`↑`/`↓`) is different from the history of *results* (`#N`). The first one is saved on disk; the second one lives only as long as the session.
+
+### Measuring time: `##`
+
+Type `##` after any computation to see how long it took:
+
+```
+> factor(2**128 + 1)
+#1 = [59649589127497217, 5704689200685129054721]
+> ##
+  ***   last result computed in 0.158477 seconds
+```
+
+### Working with files
+
+| Command | What it does |
+|---------|--------------|
+| `# load file.sf` | feeds the file to the REPL **line by line**, as if you typed it; every result is printed |
+| `# exec file.sf` | runs the **whole file** as one program in the current session; only the last result is printed |
+| `# save file.sf` | saves all the code that was accepted in this session to a file |
+
+All three keep the session's state: after `# load lib.sf`, the functions and variables from `lib.sf` are available.
+
+If `lib.sf` contains these two lines:
+
+```ruby
+func greet(name) { "Hello, #{name}!" };
+var answer = 42;
+```
+
+then the session can continue like this:
+
+```
+> # load lib.sf
+> greet("World")
+#3 = "Hello, World!"
+> answer + 1
+#4 = 43
+> # save session.sf
+** Created file: session.sf
+```
+
+(The results of `# load` are numbered too — in this example, the two hidden lines took `#1` and `#2`.)
+
+`sidef -i lib.sf` does the same as `# load lib.sf` right at the start.
+
+A good workflow for a new idea is: experiment in the REPL, run `# save idea.sf`, and then open the file in an editor and clean it up — remove the failed attempts, add comments, and declare the variables properly.
+
+### Getting help inside the REPL
+
+| Command | What it does |
+|---------|--------------|
+| `?expression` | shows the documentation of the class of the expression, e.g. `?"text"` (String) or `?10.primes` (Array) |
+| `help` | opens the interactive help (`help>` prompt) — type any expression, and the documentation of its class opens; type `quit` to return |
+| `copyright`, `license` | show the copyright and the license |
+
+The same interactive help is available from the shell with `sidef -H`. The documentation is displayed with `perldoc` (or `man`).
+
+### Starting over: `reset`
+
+`reset` throws away all the variables, functions, classes and results, and starts with a fresh session. Use `# save` first if you want to keep anything.
+
+### Quick reference
+
+| Input | Meaning |
+|-------|---------|
+| `#N`, `#-1` | the N-th result, the last result |
+| `code;` | evaluate `code`, but do not print the result |
+| `##` | the time of the last evaluation |
+| `# load f`, `# exec f`, `# save f` | load a file line by line, run a whole file, save the session |
+| `?expr`, `help` | documentation |
+| `reset` | start over |
+| `quit`, `exit`, `q`, `Ctrl+D` | leave |
+| `Tab` | complete names, methods, files, `\alpha` symbols |
+| `↑` `↓` | the history of lines |
+
+### Try it yourself
+
+1. Start `sidef`, type `1..10`, then `#1.map { _**2 }`, then `#-1.sum` — the result should be `385`.
+2. Define `func square(n) { n * n };` and call `square(12)`.
+3. Type `var words = %w(apple banana cherry);` and then `words.<Tab>` to see the available methods.
+4. Write a function over several lines, run `# save mine.sf`, and run it from the shell with `sidef mine.sf`.
+
+---
+
+## 23. A Taste of Sidef's Math Powers
 
 One of Sidef's greatest strengths is its built-in mathematical capabilities. Here's a brief preview — these work out of the box, no libraries needed.
 
@@ -1916,7 +2347,7 @@ say "ff".to_num(16)   # 255         (hex string to integer)
 
 ---
 
-## 23. Beginner Projects to Try
+## 24. Beginner Projects to Try
 
 Work through these projects to practice what you've learned. They're ordered roughly from easiest to most challenging.
 
@@ -2175,7 +2606,7 @@ say sierpinski(4)
 
 ---
 
-## 24. Where to Learn More
+## 25. Where to Learn More
 
 You've covered the fundamentals! Here's where to go next.
 
