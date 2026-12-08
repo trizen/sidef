@@ -26372,7 +26372,7 @@ sub _build_crt_sieve {
     state $cache = {};
     return @{$cache->{$key}} if exists $cache->{$key};
 
-    my $max_residues = 1_000_000;
+    my $max_residues = 100_000_000;
     my $M            = 1;
     my @residues     = (0);
     my @primes;
