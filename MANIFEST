@@ -913,6 +913,7 @@ scripts/Tests/leap_year.sf
 scripts/Tests/lev_fast.sf
 scripts/Tests/levenshtein_distance.sf
 scripts/Tests/levenshtein_distance_cached.sf
+scripts/Tests/linear_forms_primes.sf
 scripts/Tests/Lingua/RO/Numbers.sm
 scripts/Tests/lingua_ro.sf
 scripts/Tests/lingua_ro_numbers.sf

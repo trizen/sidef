@@ -1,0 +1,93 @@
+#!/usr/bin/ruby
+
+# Tests for `linear_forms_primes(A, B, [a1, b1], [a2, b2], ...)`
+
+assert_eq(linear_forms_primes(1, 41, [1, 41]),                                           %n[2, 6, 12, 18, 20, 26, 30, 32, 38])
+assert_eq(linear_forms_primes(1, 50, [1, 1]),                                            %n[1, 2, 4, 6, 10, 12, 16, 18, 22, 28, 30, 36, 40, 42, 46])
+assert_eq(linear_forms_primes(1, 100, [1, 1], [2, 1]),                                   %n[1, 2, 6, 18, 30, 36, 78, 96])
+assert_eq(linear_forms_primes(1, 1000, [1, 1], [2, 1], [3, 1]),                          %n[2, 6, 36, 210, 270, 306, 330, 336, 600, 726])
+assert_eq(linear_forms_primes(1, 10000, [1, 1], [2, 1], [3, 1], [4, 1]),                 %n[330, 1530, 3060, 4260, 4950, 6840])
+assert_eq(linear_forms_primes(1, 12000, [1, 1], [2, 1], [3, 1], [4, 1], [5, 1]),         %n[10830])
+assert_eq(linear_forms_primes(9538620, 9993270, [1, 1], [2, 1], [3, 1], [4, 1], [5, 1]), %n[9538620, 9780870, 9783060, 9993270])
+assert_eq(linear_forms_primes(9538620+1, 9993270, [1, 1], [2, 1], [3, 1], [4, 1], [5, 1]), %n[9780870, 9783060, 9993270])
+
+assert_eq(linear_forms_primes(1, 1000, [1, -1], [2, -1], [3, -1]),           %n[4, 6, 24, 30, 84, 90, 174, 234, 240, 294, 420, 660, 954])
+assert_eq(linear_forms_primes(1, 10000, [1, -1], [2, -1], [3, -1], [4, -1]), %n[6, 90, 1410, 1890])
+assert_eq(linear_forms_primes(1, 500, [2, -1], [4, -1], [6, -1]),            %n[2, 3, 12, 15, 42, 45, 87, 117, 120, 147, 210, 330, 477])
+assert_eq(linear_forms_primes(1, 500, [2, 1], [4, 3], [8, 7]),               %n[2, 5, 20, 44, 89, 179, 254, 359])
+assert_eq(linear_forms_primes(253, 254, [2, 1], [4, 3], [8, 7]),             %n[254])
+assert_eq(linear_forms_primes(1, 500, [2, -1], [4, -1], [8, -1]),            %n[3, 6, 21, 45, 90, 180, 255, 360])
+assert_eq(linear_forms_primes(1, 500, [2, -1], [4, -1], [8, -1], [16, -1]),  %n[3, 45, 90, 180, 255])
+assert_eq(linear_forms_primes(1, 500, [17, 1], [23, 5]),                     %n[18, 24, 66, 126, 186, 216, 378, 384, 426])
+
+assert_eq(linear_forms_primes(1, 500, [17, 4], [15, -8], [19, 2]), %n[5, 9, 11, 65, 75, 105, 125, 159, 191, 221, 231, 291, 341, 369, 419, 461, 471, 479])
+assert_eq(linear_forms_primes(1, 500, [17, 4], [15, +8], [19, 2]), %n[5, 11, 45, 65, 105, 159, 161, 189, 221, 275, 291, 299, 431, 479])
+
+# Edge-case regression tests (large negative offset, constant forms, non-coprime forms, negative slope)
+assert_eq(linear_forms_primes(1_000_000, 1_000_010, [1, -1_000_000]), %n[1_000_002, 1_000_003, 1_000_005, 1_000_007])
+assert_eq(linear_forms_primes(600, 603, [0, 2]),                     %n[600, 601, 602, 603])
+assert_eq(linear_forms_primes(600, 603, [0, 4]),                     %n[])
+assert_eq(linear_forms_primes(-5, 5, [2, 4], [1, 2]),                %n[])
+assert_eq(linear_forms_primes(-5, 5, [2, 4], [1, 3]),                %n[-1])
+assert_eq(linear_forms_primes(1, 10, [-1, 8], [1, 2]),               %n[1, 3, 5])
+
+func f(n, multiple = 1, alpha = 1) {
+    var terms = (1..n).map { [multiple * _, alpha] }
+
+    var A = 1
+    var B = 2 * A
+
+    loop {
+        var arr = linear_forms_primes(A, B, terms...)
+        return arr[0] if !arr.is_empty
+
+        A = B + 1
+        B = 2 * A
+    }
+}
+
+assert_eq((1..8).map { f(_, 1, +1) }, %n[1, 1, 2, 330, 10830, 25410, 512820, 512820])     # A088250
+assert_eq((1..8).map { f(_, 1, -1) }, %n[3, 3, 4, 6, 6, 154770, 2894220, 2894220])        # A088651
+assert_eq((1..8).map { f(_, 9, +1) }, %n[2, 2, 4, 170, 9860, 23450, 56980, 56980])         # A372238
+assert_eq((1..8).map { f(_, 2, -1) }, %n[2, 2, 2, 3, 3, 77385, 1447110, 1447110])          # A124492
+assert_eq((1..8).map { f(_, 2, +1) }, %n[1, 1, 1, 165, 5415, 12705, 256410, 256410])       # A071576
+
+assert_eq((1..8).map { f(_, _, +1) }, %n[1, 1, 2, 765, 2166, 4235, 73260, 2780085])
+assert_eq((1..8).map { f(_, _, -1) }, %n[3, 2, 2, 3225, 18, 25795, 413460, 7505190])
+
+assert_eq((1..6).map { f(_, _, -13) }, %n[15, 8, 6, 15, 24, 2800])
+assert_eq((1..6).map { f(_, _, +13) }, %n[4, 12, 10, 90, 18, 40705])
+assert_eq((1..6).map { f(_, _, -23) }, %n[25, 13, 10, 255, 6, 5])
+assert_eq((1..6).map { f(_, _, +23) }, %n[6, 9, 10, 60, 48, 13300])
+
+assert_eq((1..6).map { f(_, 1, +23) }, %n[6, 18, 30, 210, 240, 79800])
+assert_eq((1..8).map { f(_, 1, -23) }, %n[25, 26, 30, 30, 30, 30, 142380, 1319010])
+
+assert_eq((1..6).map { f(_, 1, +101) }, %n[2, 6, 96, 180, 3990, 1683990])
+assert_eq((1..6).map { f(_, 1, -101) }, %n[103, 104, 104, 240, 3630, 78540])
+
+assert_eq(linear_forms_primes(1, 1e3, [2, 1], [4, 1], [6, 1]),                            %n[1, 3, 18, 105, 135, 153, 165, 168, 300, 363, 585, 618, 648, 765, 828]) # A124408
+assert_eq(linear_forms_primes(1, 1e4, [2, 1], [4, 1], [6, 1], [8, 1]),                    %n[165, 765, 1530, 2130, 2475, 3420, 5415, 7695, 9060])                    # A124409
+assert_eq(linear_forms_primes(1, 1e5, [2, 1], [4, 1], [6, 1], [8, 1], [10, 1]),           %n[5415, 12705, 13020, 44370, 82950, 98280])                               # A124410
+assert_eq(linear_forms_primes(1, 1e6, [2, 1], [4, 1], [6, 1], [8, 1], [10, 1], [12, 1]),  %n[12705, 13020, 105525, 256410, 966840])                                  # A124411
+
+# The least Chernick's "universal form" Carmichael number with n prime factors
+func chernick_carmichael(n) {
+    var terms = [6, 12, (1 .. n-2).map { 9 * (1 << _) }...].map { [_, 1] }
+
+    var A = 1
+    var B = 2 * A
+
+    loop {
+        var arr = linear_forms_primes(A, B, terms...).grep { .valuation(2) >= n - 4 }
+        return arr[0] if !arr.is_empty
+
+        A = B + 1
+        B = 2 * A
+    }
+}
+
+assert_eq((3..8).map { chernick_carmichael(_) }, %n[1, 1, 380, 380, 780320, 950560])
+
+say "** All tests passed!"
+
