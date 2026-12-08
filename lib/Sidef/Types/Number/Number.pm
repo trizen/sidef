@@ -26363,7 +26363,7 @@ sub _build_crt_sieve {
       ? Math::Prime::Util::rootint($range_str, 5)
       : Math::Prime::Util::GMP::rootint($range_str, 5);
 
-    my $max_IV   = ~0 >> 1;
+    my $max_IV   = ULONG_MAX >> 1;
     my $max_root = int($max_IV**0.25) - 1;
     my $target_M = ($root5 >= $max_root) ? $max_IV : (1 + $root5)**4;
 
@@ -26428,6 +26428,7 @@ sub _build_crt_sieve {
 
 sub _is_all_prime_mpz {
     my ($m, $active, $t) = @_;
+
     foreach my $term (@$active) {
         Math::GMPz::Rmpz_mul($t, $term->[0], $m);
         Math::GMPz::Rmpz_add($t, $t, $term->[1]);
@@ -26560,8 +26561,9 @@ sub _linear_forms_primes_base {
 
         my ($j, $m) = $lo < @$r ? ($lo, $base + $r->[$lo]) : (0, $base + $M + $r->[0]);
 
+        my $ok;
         while ($m <= $B_iv) {
-            my $ok = 1;
+            $ok = 1;
             foreach my $i (@range) {
                 if (
                     !(
@@ -26574,7 +26576,6 @@ sub _linear_forms_primes_base {
                     last;
                 }
             }
-
             push @arr, _set_int($m) if $ok;
             $m += $d[$j];
             $j = 0 if ++$j == $d_len;
