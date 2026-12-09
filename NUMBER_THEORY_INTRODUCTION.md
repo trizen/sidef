@@ -8,8 +8,6 @@ A research-oriented guide to exact arithmetic, computational number theory, alge
 
 Sidef is especially useful when a problem can be expressed in terms of exact integers, rationals, modular rings, multiplicative functions, recurrences, polynomials, or low-degree algebraic extensions. Its `Number` type provides arbitrary-precision arithmetic and a large number-theoretic API. Dedicated classes such as `Mod`, `Polynomial`, `PolynomialMod`, `Gauss`, and `Quadratic` make several algebraic structures explicit rather than simulating them with ordinary integers.
 
-This is a guide to **using Sidef's mathematical facilities**, not a replacement for the API reference. The examples emphasize common research workflows; the final catalog groups the less frequently used methods by subject so that the relevant POD entry can be found quickly.
-
 ## Contents
 
 1. [Working conventions and the mathematical data model](#1-working-conventions-and-the-mathematical-data-model)
@@ -53,7 +51,7 @@ say primepi(1000)
 say 1000.primepi
 ```
 
-The functional form is often clearer when an operation has several arguments; method syntax is convenient for chains. The two forms are not guaranteed for every constructor or class-specific method, so the relevant POD remains authoritative.
+The functional form is often clearer when an operation has several arguments; method syntax is convenient for chains.
 
 ### 1.2 Mathematical objects are not interchangeable
 
@@ -81,7 +79,8 @@ The guide uses standard arithmetic-function notation:
 - $\tau(n)=\sigma_0(n)$ — number of positive divisors; $\sigma_k(n)=\sum_{d\mid n} d^k$.
 - $\mu(n)$ — Möbius function; $M(x)=\sum_{n\le x} \mu(n)$.
 - $\omega(n)$ — number of distinct prime factors; $\Omega(n)$ — number counted with multiplicity.
-- $\\mathrm{rad}(n) = \prod_{p\mid n}p$; $v_p(n)$ — $p$-adic valuation.
+- $\\mathrm{rad}(n) = \prod_{p\mid n}p$
+- $v_p(n)$ — $p$-adic valuation.
 - $\Lambda(n)$ — von Mangoldt function; $\psi(x)=\sum_{n\le x}\Lambda(n)$ in analytic number theory. Sidef also has a *Dedekind psi arithmetic function* commonly written $\psi(n)$ (`psi(n)`); keep the two uses distinct in your notes.
 
 `tau(n)` as a number-theoretic function is the divisor-count function. `Num.tau` is a mathematical constant ($2\pi$); do not confuse the method/function with the constant.
@@ -222,10 +221,10 @@ For integer algorithms, use integer-root methods rather than floating approximat
 
 ```ruby
 say 100.isqrt             # 10
-say 100.isqrtrem          # [10, 0]
+say [100.isqrtrem]        # [10, 0]
 say 1000.icbrt            # 10
 say (10**80).iroot(5)
-say 999.irootrem(3)
+say [999.irootrem(3)]
 
 say ipow(3, 100)          # exact integer power
 say ipow2(100)
@@ -358,14 +357,13 @@ func superfactorial(n) {
 say harmonic(10)
 ```
 
-Sidef 26.09 includes `arithmetic_mean`, `geometric_mean`, `harmonic_mean`, `median`, `variance`, and `stddev` (also available as `avg` for arithmetic mean, as Math functions and Array methods). Check the POD for the treatment of empty arrays, sample/population variance, and non-real inputs before using them in statistical proofs.
+Sidef 26.09 includes `arithmetic_mean`, `geometric_mean`, `harmonic_mean`, `median`, `variance`, and `stddev` (also available as `avg` for arithmetic mean, as Math functions and Array methods).
 
 Recursive definitions with repeated subproblems can use the `is cached` trait:
 
 ```ruby
 func a(n) is cached {
-    return 1 if n == 0
-    # Replace this line with the recurrence under study.
+    return n if n <= 1
     a(n-1) + a(n-2)
 }
 ```
@@ -483,18 +481,19 @@ Sidef exposes dedicated factor finders, including:
 
 | Method | Intended situation |
 |---|---|
-| `trial_factor` | trial division by small factors |
-| `fermat_factor` | factors close to one another |
-| `rho_factor`, `rho_brent_factor` | Pollard rho / Brent cycle method; useful for small factors |
-| `pm1_factor` | a factor whose predecessor is smooth |
-| `pp1_factor` | Williams $p+1$ method; useful when a factor has favorable group order |
-| `ecm_factor` | elliptic-curve method; often effective for moderate-size factors |
-| `squfof_factor` | square-form factorization for suitable inputs |
-| `qs_factor` | quadratic sieve |
-| `holf_factor` | Hart one-line factorization |
-| `miller_factor`, `flt_factor` | specialized algebraic/Fermat-style factor attempts |
-| `lucas_factor`, `fibonacci_factor`, `pell_factor` | recurrence-based and algebraic factor attempts |
-| `cyclotomic_factor`, `germain_factor`, `chebyshev_factor`, `special_factor` | structured identities and special forms |
+| `trial_factor(n,limit)` | trial division by small factors |
+| `factor_upto(n,limit)` | get all factors <= `limit` |
+| `fermat_factor(n,reps)` | factors close to one another |
+| `rho_factor(n,reps)`, `rho_brent_factor(n,reps)` | Pollard rho / Brent cycle method; useful for small factors |
+| `pm1_factor(n,B)` | a factor whose predecessor is smooth |
+| `pp1_factor(n,B)` | Williams $p+1$ method; useful when a factor has favorable group order |
+| `ecm_factor(n,B1,curves)` | elliptic-curve method; often effective for moderate-size factors |
+| `squfof_factor(n,reps)` | square-form factorization for suitable inputs |
+| `qs_factor(n)` | quadratic sieve |
+| `holf_factor(n,reps)` | Hart one-line factorization |
+| `miller_factor(n,reps)`, `flt_factor(n,base,reps)` | specialized algebraic/Fermat-style factor attempts |
+| `lucas_factor(n,reps)`, `fibonacci_factor(n,bits)`, `pell_factor(n,reps)` | recurrence-based and algebraic factor attempts |
+| `cyclotomic_factor(n,bases...)`, `germain_factor(n)`, `chebyshev_factor(n,B,x)`, `special_factor(n,effort)` | structured identities and special forms |
 
 These methods are factor finders, not equally effective general-purpose algorithms. `factor` dispatches among methods and performs the broader workflow; the specialist methods are useful for research experiments and inputs with known structure. Their success depends on factor size, smoothness, and algebraic form.
 
@@ -762,7 +761,7 @@ Sidef's `moebius_inverse` is a named inverse operation in the arithmetic-functio
 
 ### 8.3 Summatory functions and sublinear evaluation
 
-Sidef includes partial sums such as `totient_sum`, `sigma_sum`, `sigma0_sum`, `usigma_sum`, `liouville_sum`, `mertens`, `omega_sum`, `bigomega_sum`, `exp_mangoldt_sum`, and others. Some use sublinear recurrences or quotient grouping instead of a linear scan.
+Sidef includes partial sums such as `totient_sum`, `sigma_sum`, `sigma0_sum`, `usigma_sum`, `liouville_sum`, `mertens`, `omega_sum`, `bigomega_sum`, `exp_mangoldt_sum`, and others. All use sublinear recurrences or quotient grouping instead of a linear scan.
 
 A standard technique is to group values of $\lfloor n/k \rfloor$. The quotient is constant on intervals
 
@@ -1222,7 +1221,7 @@ Sidef's algebraic types are practical representations for certain low-degree rin
 ```ruby
 var z = Gauss(3, 4)
 say z.norm           # 25 = 3^2 + 4^2
-say z.conj            # 3 - 4i
+say z.conj           # 3 - 4i
 say z * z.conj
 say z.factor
 say z.factor_exp
@@ -1314,8 +1313,8 @@ The norm is multiplicative and maps a quadratic element to an ordinary `Number`.
 ```ruby
 var t = Quadratic(0, 1, 1, 1)
 say t.norm             # -1
-say t.is_unit           # true
-say (t * t.conj)        #  -1, represented in the same ring
+say t.is_unit          # true
+say (t * t.conj)       #  -1, represented in the same ring
 ```
 
 The Euclidean `divmod` chooses a quotient by rounding to a nearby element so as to minimize the norm of the remainder. `gcd` then uses repeated remainders. This is appropriate for norm-Euclidean rings, but a general quadratic integer ring need not be norm-Euclidean. For a non-Euclidean ring, do not interpret a computed gcd as a general ideal-theoretic gcd without checking the ring's arithmetic properties.
@@ -1328,7 +1327,7 @@ For $d>0$, a solution to $x^2-dy^2=\pm 1$ is a unit $x+y\sqrt{d}$ in the quadrat
 
 ```ruby
 var u = Quadratic(1, 1, 2, 0)  # 1 + sqrt(2)
-say u.norm                    # -1
+say u.norm                     # -1
 say (u**2).norm                # 1
 say u**10
 ```
@@ -1369,7 +1368,7 @@ The Eisenstein integers use $\omega=(-1+\sqrt{-3})/2$, satisfying $\omega^2+\ome
 
 ```ruby
 var w = Quadratic(0, 1, -1, -1)
-say (w**2 + w + 1)      # 0
+say (w**2 + w + 1)       # 0
 say w.norm               # 1
 ```
 
@@ -1696,7 +1695,7 @@ A primality predicate can be probabilistic, a factorization may contain unresolv
 `//` is floor division, not truncation toward zero. For negative operands these differ:
 
 ```ruby
-say (-17 // 5)       # -4: floor division
+say (-17 // 5)          # -4: floor division
 say idiv_trunc(-17, 5)  # -3: truncation toward zero
 say idiv_ceil(-17, 5)   # -3: ceiling division
 ```
