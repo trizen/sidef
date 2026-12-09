@@ -404,7 +404,7 @@ say n.rad            # radical
 say n.core           # squarefree part in Sidef's convention
 say n.prime_signature
 
-for pair in n.factor_exp {
+for pair in (n.factor_exp) {
     var (p, e) = pair...
     say "#{p}^#{e}"
 }
@@ -415,10 +415,10 @@ for pair in n.factor_exp {
 Other useful factorization-derived methods include `factor_map`, `factor_prod`, and `factor_sum`:
 
 ```ruby
-say 5040.factor_prod {|p, e| (p-1) * p**(e-1)}
+say 5040.factor_prod {|p,e| (p-1) * p**(e-1) }
 # Euler phi(5040)
 
-say 5040.factor_sum {|p, e| e}
+say 5040.factor_sum {|p,e| e }
 # bigomega(5040)
 ```
 
@@ -469,8 +469,8 @@ Use such a hook when a particular class of inputs is better served by a speciali
 
 ```ruby
 var fs = n.factor_exp
-say (fs.all {|p, e| p.is_prov_prime})
-say (fs.prod {|p, e| p**e} == n)
+say (fs.all {|pp| pp[0].is_prov_prime})
+say (fs.prod_2d {|p,e| p**e } == n)
 ```
 
 The exact destructuring style may vary with the installed Sidef version; the mathematical checks are primality of each base and reconstruction of $n$.
