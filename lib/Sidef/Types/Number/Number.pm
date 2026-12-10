@@ -26370,19 +26370,20 @@ sub _lfp_new_sieve {
     state $mulmod = HAS_PRIME_UTIL ? \&Math::Prime::Util::mulmod : \&Math::Prime::Util::GMP::mulmod;
     state $invmod = HAS_PRIME_UTIL ? \&Math::Prime::Util::invmod : \&Math::Prime::Util::GMP::invmod;
 
-    my $bound  = _nth_prime_upper(scalar(@$forms) * 2 + 8);
+    my $bound  = _nth_prime_upper(scalar(@$forms) * 2 + 20);
     my $primes = _primes(2, $bound);
 
     my @pool;
     foreach my $p (@$primes) {
-        my %bad;
+        my @bad;
         foreach my $f (@$forms) {
             my $a = $modint->($f->[0], $p) or next;
-            $bad{$mulmod->($p - $modint->($f->[1], $p), $invmod->($a, $p), $p)} = 1;
+            $bad[$mulmod->($p - $modint->($f->[1], $p), $invmod->($a, $p), $p)] = 1;
         }
-        my @S = grep { !$bad{$_} } 0 .. $p - 1;
-        next if @S == $p;
-        my $score = @S == 0 ? 2e9 : @S == 1 ? 1e9 - $p : CORE::log($p / @S) / CORE::log(@S);
+        my @S = grep { !$bad[$_] } 0 .. $p - 1;
+        my $s = @S;
+        next if $s == $p;
+        my $score = $s == 0 ? 2e9 : $s == 1 ? 1e9 - $p : CORE::log($p / $s) / CORE::log($s);
         push @pool, [$p, \@S, $score];
     }
 
@@ -26398,7 +26399,7 @@ sub _lfp_new_sieve {
 sub _lfp_grow_wheel {
     my ($st, $W) = @_;
 
-    state $LFP_MAX_WHEEL = 1 << 19;
+    state $LFP_MAX_WHEEL = 1 << 23;
 
     state $addint = HAS_PRIME_UTIL ? \&Math::Prime::Util::addint : \&Math::Prime::Util::GMP::addint;
     state $mulint = HAS_PRIME_UTIL ? \&Math::Prime::Util::mulint : \&Math::Prime::Util::GMP::mulint;
@@ -26408,13 +26409,13 @@ sub _lfp_grow_wheel {
     state $cmpint = HAS_PRIME_UTIL ? \&Math::Prime::Util::cmpint : \&Math::Prime::Util::GMP::cmpint;
 
     my $pool = $st->{pool};
-    while ($st->{n} < @$pool) {
+    while ($st->{n} < @$pool && @{$st->{R}}) {
 
         my ($p, $S) = @{$pool->[$st->{n}]};
         my ($M, $R, $s) = (@{$st}{qw(M R)}, scalar(@$S));
 
         last if @$R * $s > $LFP_MAX_WHEEL;
-        last if $cmpint->($mulint->($M, $s * $p * 3), $mulint->($W, ($p - $s) * 10)) >= 0;
+        last if $cmpint->($mulint->($mulint->($M, $s), $p * 3), $mulint->($W, ($p - $s) * 10)) >= 0;
 
         my $Minv  = $invmod->($modint->($M, $p), $p);
         my @sigma = map { $mulmod->($_, $Minv, $p) } @$S;
@@ -26423,12 +26424,11 @@ sub _lfp_grow_wheel {
             my $rho = $_;
             [map { ($_ - $rho) % $p } @sigma]
         } 0 .. $p - 1;
-        my @rho    = map { $mulmod->($modint->($_, $p), $Minv, $p) } @$R;
         my @bucket = map { [] } 1 .. $p;
 
-        my $i = 0;
         foreach my $r (@$R) {
-            push @{$bucket[$_]}, $addint->($r, $Mt[$_]) for @{$T[$rho[$i++]]};
+            my $rho = $mulmod->($modint->($r, $p), $Minv, $p);
+            push @{$bucket[$_]}, $addint->($r, $Mt[$_]) for @{$T[$rho]};
         }
 
         @$st{qw(R M tab)} = ([map { @$_ } @bucket], $mulint->($M, $p), {});
@@ -26442,23 +26442,67 @@ sub _lfp_make_table {
     my $Q = 1;
     $Q *= $_->[0] for @$group;
 
-    my $tab = "\1" x $Q;
+    my $tab;
     foreach my $g (@$group) {
         my ($p, $S) = @$g;
         my $pat = "\0" x $p;
         substr($pat, $_, 1, "\1") for @$S;
-        $tab &= $pat x ($Q / $p);
+        my $t = $pat x ($Q / $p);
+        $tab = defined($tab) ? ($tab & $t) : $t;
     }
-    return [$Q, $tab];
+    return [$Q, CORE::pack('b*', $tab)];
+}
+
+sub _lfp_build_tables {
+    my ($st, $W) = @_;
+
+    state $LFP_TABLE_SIZE = 1 << 27;
+    state $LFP_MAX_TABLES = 8;
+
+    state $mulint = HAS_PRIME_UTIL ? \&Math::Prime::Util::mulint : \&Math::Prime::Util::GMP::mulint;
+
+    my ($M, $R, $pool, $n) = @$st{qw(M R pool n)};
+    my @used = @{$pool}[0 .. $n - 1];
+    return ([], [], \@used) if !@$R;
+
+    my $cand = (0 + "$W") * @$R / (0 + "$M");
+    my (@Q, @tab);
+
+    for (my $i = $n ; $i < @$pool && @tab < $LFP_MAX_TABLES ;) {
+        my $Qmax = $cand * 5;
+        $Qmax = $LFP_TABLE_SIZE if $Qmax > $LFP_TABLE_SIZE;
+
+        my ($Qg, $pass, @group) = (1, 1);
+        while ($i < @$pool && $Qg * $pool->[$i][0] <= $Qmax) {
+            my $g = $pool->[$i++];
+            push @group, $g;
+            $Qg = $mulint->($Qg, $g->[0]);
+            $pass *= @{$g->[1]} / $g->[0];
+        }
+
+        last if !@group || $pass > 0.9;
+
+        my $t = $st->{tab}{join(',', map { $_->[0] } @group)} //= _lfp_make_table(\@group);
+        push @Q,    $t->[0];
+        push @tab,  $t->[1];
+        push @used, @group;
+        $cand *= $pass;
+    }
+
+    return (\@Q, \@tab, \@used);
 }
 
 sub _lfp_all_prime {
     my ($m, $terms) = @_;
 
     state $muladdint = HAS_PRIME_UTIL ? \&Math::Prime::Util::muladdint : \&Math::Prime::Util::GMP::muladdint;
+    state $is_prime  = HAS_PRIME_UTIL ? \&Math::Prime::Util::is_prime  : \&Math::Prime::Util::GMP::is_prob_prime;
 
+    my @vals;
     foreach my $t (@$terms) {
-        return 0 unless _is_prob_prime($muladdint->($t->[0], $m, $t->[1]));
+        my $v = $muladdint->($t->[0], $m, $t->[1]);
+        return 0 unless $is_prime->($v);
+        push @vals, $v;
     }
     return 1;
 }
@@ -26468,15 +26512,19 @@ sub _linear_forms_primes_base {
 
     # TODO: add support for $iter = 1, returning a Sidef::Object::Enumerator iterator
 
-    state $addint    = HAS_PRIME_UTIL ? \&Math::Prime::Util::addint    : \&Math::Prime::Util::GMP::addint;
-    state $muladdint = HAS_PRIME_UTIL ? \&Math::Prime::Util::muladdint : \&Math::Prime::Util::GMP::muladdint;
-    state $subint    = HAS_PRIME_UTIL ? \&Math::Prime::Util::subint    : \&Math::Prime::Util::GMP::subint;
-    state $modint    = HAS_PRIME_UTIL ? \&Math::Prime::Util::modint    : \&Math::Prime::Util::GMP::modint;
-    state $divrem    = HAS_PRIME_UTIL ? \&Math::Prime::Util::divrem    : \&Math::Prime::Util::GMP::divrem;
-    state $absint    = HAS_PRIME_UTIL ? \&Math::Prime::Util::absint    : \&Math::Prime::Util::GMP::absint;
-    state $cmpint    = HAS_PRIME_UTIL ? \&Math::Prime::Util::cmpint    : \&Math::Prime::Util::GMP::cmpint;
+    state $LFP_NATIVE = (~0) >> 3;
+
+    state $addint   = HAS_PRIME_UTIL ? \&Math::Prime::Util::addint   : \&Math::Prime::Util::GMP::addint;
+    state $subint   = HAS_PRIME_UTIL ? \&Math::Prime::Util::subint   : \&Math::Prime::Util::GMP::subint;
+    state $modint   = HAS_PRIME_UTIL ? \&Math::Prime::Util::modint   : \&Math::Prime::Util::GMP::modint;
+    state $divint   = HAS_PRIME_UTIL ? \&Math::Prime::Util::divint   : \&Math::Prime::Util::GMP::divint;
+    state $divrem   = HAS_PRIME_UTIL ? \&Math::Prime::Util::divrem   : \&Math::Prime::Util::GMP::divrem;
+    state $absint   = HAS_PRIME_UTIL ? \&Math::Prime::Util::absint   : \&Math::Prime::Util::GMP::absint;
+    state $cmpint   = HAS_PRIME_UTIL ? \&Math::Prime::Util::cmpint   : \&Math::Prime::Util::GMP::cmpint;
+    state $gcd      = HAS_PRIME_UTIL ? \&Math::Prime::Util::gcd      : \&Math::Prime::Util::GMP::gcd;
+    state $is_prime = HAS_PRIME_UTIL ? \&Math::Prime::Util::is_prime : \&Math::Prime::Util::GMP::is_prob_prime;
+
     state $cmpabsint = \&Math::Prime::Util::GMP::cmpabsint;
-    state $gcd       = HAS_PRIME_UTIL ? \&Math::Prime::Util::gcd : \&Math::Prime::Util::GMP::gcd;
 
     ref($A) eq __PACKAGE__ or _valid(\$A);
     ref($B) eq __PACKAGE__ or _valid(\$B);
@@ -26500,7 +26548,7 @@ sub _linear_forms_primes_base {
     foreach my $form (@all_forms) {
         my ($a, $b) = @$form;
         if ($cmpint->($a, 0) == 0) {
-            return _array() unless _is_prob_prime($b);
+            return _array() unless $is_prime->($b);
             next;
         }
         my $g = $gcd->($a, $b);
@@ -26521,9 +26569,6 @@ sub _linear_forms_primes_base {
         return _array(\@all);
     }
 
-    # Evaluate largest linear forms first for faster primality rejection
-    @active = sort { $cmpabsint->($b->[0], $a->[0]) || $cmpabsint->($b->[1], $a->[1]) } @active;
-
     state $cache_key = '';
     state $cache_st;
     my $k = join(';', map { "$_->[0],$_->[1]" } @active);
@@ -26532,59 +26577,44 @@ sub _linear_forms_primes_base {
     my $W = $addint->($subint->($B, $A), 1);
 
     _lfp_grow_wheel($cache_st, $W);
-    my ($M, $R, $pool) = @$cache_st{qw(M R pool)};
+    my ($M, $R) = @$cache_st{qw(M R)};
+    my ($Q, $tab, $used) = _lfp_build_tables($cache_st, $W);
 
-    state $LFP_MAX_M       = (~0) >> 3;
-    state $LFP_TABLE_BYTES = 1 << 17;
-    state $LFP_MAX_TABLES  = 16;
+    # Partition forms into native (< LFP_NATIVE) and multi-precision, smallest first
+    my $rnative = $cmpint->($M, $LFP_NATIVE) <= 0;
+    my $mnative = $rnative && $cmpint->($absint->($A), $LFP_NATIVE) <= 0 && $cmpint->($absint->($B), $LFP_NATIVE) <= 0;
+    my $mmax    = $mnative ? ($cmpint->($absint->($A), $absint->($B)) > 0 ? $absint->($A) : $absint->($B)) : 0;
 
-    my $small_M = $cmpint->($M, $LFP_MAX_M) <= 0;
-
-    # Estimate primality-to-lookup cost ratio from max output bit length
-    my $max_bits = 1;
-    for my $f (@active) {
-        my $v    = $muladdint->($absint->($f->[0]), $absint->($B), $absint->($f->[1]));
-        my $bits = CORE::int(CORE::length($v) * 3.322) + 1;
-        $max_bits = $bits if $bits > $max_bits;
-    }
-    my $cost_ratio = $max_bits <= 64 ? 7 : 7 + ($max_bits - 64) * 0.35;
-    my $max_pass   = 1 - 1.25 / $cost_ratio;                              # ~0.82 for <= 64-bit, ~0.96 at 256-bit, ~0.99 at 1024-bit
-
-    # Pack next most selective primes into byte lookup tables
-    my (@tab, @Q);
-    my @used = @{$pool}[0 .. $cache_st->{n} - 1];
-    if ($small_M) {
-        my $cand = (0 + "$W") * @$R / $M;
-        my $i    = $cache_st->{n};
-        while ($i < @$pool && @tab < $LFP_MAX_TABLES) {
-            my $Qmax = $cand * 5 > $LFP_TABLE_BYTES ? $LFP_TABLE_BYTES : $cand * 5;
-            my ($Qg, $pass, @group) = (1, 1);
-            while ($i < @$pool && $Qg * $pool->[$i][0] <= $Qmax) {
-                my $item = $pool->[$i++];
-                push @group, $item;
-                $Qg   *= $item->[0];
-                $pass *= @{$item->[1]} / $item->[0];
-            }
-            last if !@group || $pass > $max_pass;
-            last if @group == 1 && $pass > 1 - 2.5 / $cost_ratio;
-            my $t = $cache_st->{tab}{join(',', map { $_->[0] } @group)} //= _lfp_make_table(\@group);
-            push @Q,    $t->[0];
-            push @tab,  $t->[1];
-            push @used, @group;
-            $cand *= $pass;
+    my (@native, @big);
+    foreach my $f (@active) {
+        my ($a, $b) = @$f;
+        if (   $mnative
+            && $cmpint->($absint->($a), $LFP_NATIVE) <= 0
+            && $cmpint->($absint->($b), $LFP_NATIVE) <= 0
+            && ($mmax == 0 || $cmpint->($absint->($a), $divint->($subint->($LFP_NATIVE, $absint->($b)), $mmax)) <= 0)) {
+            push @native, $f;
+        }
+        else {
+            push @big, $f;
         }
     }
 
-    my @F           = @active;
-    my $is_prime_f  = HAS_PRIME_UTIL ? 'Math::Prime::Util::is_prime'  : 'Math::Prime::Util::GMP::is_prob_prime';
-    my $addint_f    = HAS_PRIME_UTIL ? 'Math::Prime::Util::addint'    : 'Math::Prime::Util::GMP::addint';
-    my $muladdint_f = HAS_PRIME_UTIL ? 'Math::Prime::Util::muladdint' : 'Math::Prime::Util::GMP::muladdint';
-    my $chain       = CORE::join(' && ', map { "$is_prime_f\($muladdint_f(\$F[$_][0], \$m, \$F[$_][1]))" } 0 .. $#F);
-    my $test        = CORE::eval "sub { my (\$m) = \@_; $chain }" // die $@;
+    my $by_size = sub { $cmpabsint->($a->[0], $b->[0]) || $cmpabsint->($a->[1], $b->[1]) };
+    @native = sort $by_size @native;
+    @big    = sort $by_size @big;
+    @active = (@native, @big);
+
+    my $is_prime_f  = HAS_PRIME_UTIL ? 'Math::Prime::Util::is_prob_prime' : 'Math::Prime::Util::GMP::is_prob_prime';
+    my $muladdint_f = HAS_PRIME_UTIL ? 'Math::Prime::Util::muladdint'     : 'Math::Prime::Util::GMP::muladdint';
+
+    my @checks = map { "$is_prime_f($_->[0]*\$m+$_->[1])" } CORE::reverse(@native);
+    push @checks, map { "Math::Prime::Util::GMP::is_prob_prime(Math::Prime::Util::GMP::muladdint(\$big[$_][0], \$m, \$big[$_][1]))" } 0 .. $#big;
+    my $chain = CORE::join(' && ', @checks);
+    my $test  = CORE::eval "sub { my (\$m) = \@_; $chain }" // die $@;
 
     # Exact exception set: sieved primes p equal to a*m + b
     my %exc;
-    foreach my $item (@used) {
+    foreach my $item (@$used) {
         my $p = $item->[0];
         foreach my $f (@active) {
             my ($a, $b) = @$f;
@@ -26593,24 +26623,26 @@ sub _linear_forms_primes_base {
             $exc{$m} = $m if $cmpint->($m, $A) >= 0 && $cmpint->($m, $B) <= 0;
         }
     }
-    my @sol = map { _set_int($_) } grep { $test->($_) } values %exc;
+    my @sol = grep { $test->($_) } values %exc;
 
+    my @tab = @$tab;
     my @q;
-    my $lookups = join(
-        "\n",
+    my $lookups = CORE::join(
+        "\n            ",
         map {
-            my $rm = $small_M ? '$r' : "\$modint->(\$r, $Q[$_])";
-            "vec(\$tab[$_], (\$q[$_] + $rm) % $Q[$_], 8) or next;"
+            my $rm = $rnative ? '$r' : "Math::Prime::Util::GMP::modint(\$r, $Q->[$_])";
+            "vec(\$tab[$_], (\$q[$_] + $rm) % $Q->[$_], 1) or next;"
           } 0 .. $#tab
     );
-    my $scan = eval <<"CODE" // die $@;
+    my $m_expr = $mnative ? '$base + $r' : 'Math::Prime::Util::GMP::addint($base, $r)';
+    my $scan   = CORE::eval <<"CODE" // die $@;
     sub {
         my (\$lo, \$hi, \$base) = \@_;
         for my \$r (\@\$R[\$lo .. \$hi - 1]) {
             $lookups
-            my \$m = \$addint->(\$base, \$r);
+            my \$m = $m_expr;
             $chain or next;
-            push \@sol, _set_int(\$m);
+            push \@sol, \$m;
         }
     }
 CODE
@@ -26619,11 +26651,11 @@ CODE
     for (my $base = $subint->($A, $rem) ; @$R && $cmpint->($base, $B) <= 0 ; $base = $addint->($base, $M)) {
         my $lo = $cmpint->($base,                $A) < 0 ? _lfp_lower_bound($R, $subint->($A, $base))               : 0;
         my $hi = $cmpint->($subint->($B, $base), $M) < 0 ? _lfp_lower_bound($R, $addint->($subint->($B, $base), 1)) : scalar(@$R);
-        @q = map { $modint->($base, $_) } @Q;
+        @q = map { $modint->($base, $_) } @$Q;
         $scan->($lo, $hi, $base);
     }
 
-    my @out = sort { $$a <=> $$b } @sol;
+    my @out = map { _set_int($_) } sort { $cmpint->($a, $b) } @sol;
     return _array(\@out);
 }
 
