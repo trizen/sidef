@@ -26456,7 +26456,7 @@ sub _lfp_make_table {
 sub _lfp_build_tables {
     my ($st, $W) = @_;
 
-    state $LFP_TABLE_SIZE = 1 << 27;
+    state $LFP_TABLE_SIZE = 1 << 23;
     state $LFP_MAX_TABLES = 8;
 
     state $mulint = HAS_PRIME_UTIL ? \&Math::Prime::Util::mulint : \&Math::Prime::Util::GMP::mulint;
@@ -26604,8 +26604,8 @@ sub _linear_forms_primes_base {
     @big    = sort $by_size @big;
     @active = (@native, @big);
 
-    my $is_prime_f  = HAS_PRIME_UTIL ? 'Math::Prime::Util::is_prob_prime' : 'Math::Prime::Util::GMP::is_prob_prime';
-    my $muladdint_f = HAS_PRIME_UTIL ? 'Math::Prime::Util::muladdint'     : 'Math::Prime::Util::GMP::muladdint';
+    my $is_prime_f  = HAS_PRIME_UTIL ? 'Math::Prime::Util::is_prime'  : 'Math::Prime::Util::GMP::is_prob_prime';
+    my $muladdint_f = HAS_PRIME_UTIL ? 'Math::Prime::Util::muladdint' : 'Math::Prime::Util::GMP::muladdint';
 
     my @checks = map { "$is_prime_f($_->[0]*\$m+$_->[1])" } CORE::reverse(@native);
     push @checks, map { "Math::Prime::Util::GMP::is_prob_prime(Math::Prime::Util::GMP::muladdint(\$big[$_][0], \$m, \$big[$_][1]))" } 0 .. $#big;
