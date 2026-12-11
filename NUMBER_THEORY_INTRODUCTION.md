@@ -1560,7 +1560,7 @@ The API also includes `factorial_sum`, `factorialmod`, `factorial_valuation`, `m
 ```ruby
 say binomial(100, 40)
 say binomialmod(100, 40, 101)
-say multinomial([3, 2, 1])
+say multinomial(3, 2, 1)
 say subfactorial(10)          # derangements
 say stirling(10, 4)
 say stirling2(10, 4)
