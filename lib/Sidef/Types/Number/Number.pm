@@ -26370,7 +26370,7 @@ sub _lfp_new_sieve {
     state $mulmod = HAS_PRIME_UTIL ? \&Math::Prime::Util::mulmod : \&Math::Prime::Util::GMP::mulmod;
     state $invmod = HAS_PRIME_UTIL ? \&Math::Prime::Util::invmod : \&Math::Prime::Util::GMP::invmod;
 
-    my $bound  = _nth_prime_upper(scalar(@$forms) * 2 + 20);
+    my $bound  = _nth_prime_upper(scalar(@$forms) * 8 + 200);
     my $primes = _primes(2, $bound);
 
     my @pool;
@@ -26415,7 +26415,7 @@ sub _lfp_grow_wheel {
         my ($M, $R, $s) = (@{$st}{qw(M R)}, scalar(@$S));
 
         last if @$R * $s > $LFP_MAX_WHEEL;
-        last if $cmpint->($mulint->($mulint->($M, $s), $p * 3), $mulint->($W, ($p - $s) * 10)) >= 0;
+        last if $cmpint->($mulint->($M, $p * $s), $mulint->($W, 15 * ($p - $s))) >= 0;
 
         my $Minv  = $invmod->($modint->($M, $p), $p);
         my @sigma = map { $mulmod->($_, $Minv, $p) } @$S;
@@ -26457,7 +26457,7 @@ sub _lfp_build_tables {
     my ($st, $W) = @_;
 
     state $LFP_TABLE_SIZE = 1 << 23;
-    state $LFP_MAX_TABLES = 8;
+    state $LFP_MAX_TABLES = 32;
 
     state $mulint = HAS_PRIME_UTIL ? \&Math::Prime::Util::mulint : \&Math::Prime::Util::GMP::mulint;
 
@@ -26498,11 +26498,8 @@ sub _lfp_all_prime {
     state $muladdint = HAS_PRIME_UTIL ? \&Math::Prime::Util::muladdint : \&Math::Prime::Util::GMP::muladdint;
     state $is_prime  = HAS_PRIME_UTIL ? \&Math::Prime::Util::is_prime  : \&Math::Prime::Util::GMP::is_prob_prime;
 
-    my @vals;
     foreach my $t (@$terms) {
-        my $v = $muladdint->($t->[0], $m, $t->[1]);
-        return 0 unless $is_prime->($v);
-        push @vals, $v;
+        return 0 unless $is_prime->($muladdint->($t->[0], $m, $t->[1]));
     }
     return 1;
 }
@@ -26569,12 +26566,12 @@ sub _linear_forms_primes_base {
         return _array(\@all);
     }
 
+    my $W = $addint->($subint->($B, $A), 1);
+
     state $cache_key = '';
     state $cache_st;
     my $k = join(';', map { "$_->[0],$_->[1]" } @active);
     ($cache_key, $cache_st) = ($k, _lfp_new_sieve(\@active)) if $k ne $cache_key;
-
-    my $W = $addint->($subint->($B, $A), 1);
 
     _lfp_grow_wheel($cache_st, $W);
     my ($M, $R) = @$cache_st{qw(M R)};
