@@ -369,5 +369,6 @@ k.strong_fermat_psp_each(n, x, y, { take(_) }) })
 
 assert_eq(2.strong_fermat_psp(7, 10000), [325, 703, 2101, 2353, 4525])
 assert_eq(3.strong_fermat_psp(7, 100000), [58825, 76627])
+assert_eq(4.strong_fermat_psp(19, 8428645), [5262355, 8428645])
 
 say "** Test passed!"
