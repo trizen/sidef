@@ -9,7 +9,7 @@ func extended_synthetic_division(dividend, divisor) {
     var out = dividend.clone
     var normalizer = divisor[0]
 
-    for i in ^(dividend.len - end) {
+    for i in (^(dividend.len - end)) {
         out[i] /= normalizer
         var coef = -out[i]
         if (coef != 0) {
