@@ -164,7 +164,7 @@ my %OPENING_DELIMITERS = map {
 
 # Prefix operators that are applied on a parenthesized expression only, when it follows them:
 # `say (...)`, `defined (...)`, `@(...)`. Any method call that follows is applied on the result.
-my %PAREN_STYLE_UNARY = map { $_ => 1 } ('+', '@', '@|');
+my %PAREN_STYLE_UNARY = map { $_ => 1 } ('+', '^', '@', '@|');
 
 # Precedence of the argument of a prefix operator (the default is PREC_OPERAND)
 my %UNARY_ARG_PREC = (
