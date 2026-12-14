@@ -27080,7 +27080,7 @@ sub linear_forms_primes {
 
 sub linear_forms_primes_first {
     my ($A, $B, @pairs) = @_;
-    _linear_forms_primes_base($A, $B, \@pairs, 1);
+    _linear_forms_primes_base($A, $B, \@pairs, 1)->[0];
 }
 
 sub composites {
