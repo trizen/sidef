@@ -26365,34 +26365,58 @@ sub prime_cluster {
 ##              size of the range and to the number of forms, and it is kept between calls with the same forms.
 ##              Up to M < 2^62 the residues are native integers; beyond (huge ranges, many forms) they are
 ##              kept as pairs (hi, lo) in radix 2^48, which is still pure native arithmetic (M < 2^108).
+##              (With 32-bit native integers the wheel stays native, M < 2^30: the tables do the rest.)
 ##   2. Tables: the next primes are grouped (Q = prod(p) <= 2^23) into bit tables: one lookup `T[m mod Q]`
 ##              filters a whole group of primes.  The residues m mod Q are updated incrementally.
 ##   3. Test:   the survivors are tested with is_prime(), the largest form first.  When m is not native, the
 ##              values a*m + b are formed as (a*base + b) + a*r, with the first term computed once per period.
 ##
+# Word size of Perl's native integers (32 or 64 bits), and of the C `unsigned long` that Math::GMPz uses for its
+# *_ui functions (32 bits on 64-bit Windows, whatever the integer size of Perl).
 use constant {
-              LFP_NATIVE       => (~0) >> 3,    # largest |m|, |a|, |b| handled with native integers
-              LFP_WHEEL_NATIVE => 1 << 62,      # largest wheel modulus with native residues
-              LFP_LIMB         => 1 << 48,      # radix of the (hi, lo) residues of larger wheels
-              LFP_MAX_MBITS    => 108,          # largest wheel modulus is 2^108
-              LFP_MAX_WHEEL    => 1 << 27,      # at most 134M native residues (8 bytes each, packed)
-              LFP_MAX_WHEEL_L  => 1 << 26,      # at most 67M (hi, lo) residues (16 bytes each)
-              LFP_CHUNK        => 8192,         # residues unpacked at a time
-              LFP_TABLE_SIZE   => 1 << 23,      # period of one sieve table, in bits (1 MB)
-              LFP_MAX_TABLES   => 32,
-              LFP_WHEEL_RATIO  => 0.5,          # cost of building a residue / cost of visiting a candidate
-              LFP_LIMB_RATIO   => 4,            # the same ratio, times this, for the (hi, lo) residues
-              LFP_TABLE_FACTOR => 5,            # a table is at most this many times larger than the number of candidates
-              LFP_BRUTE_WIDTH  => 500,          # ranges not wider than this are tested directly
+              LFP_IVBITS => ((~0) > 0xFFFFFFFF ? 64 : 32),
+              LFP_LONG64 => (INTSIZE == 64     ? 1  : 0),
              };
 
+use constant {
+              LFP_NATIVE       => (~0) >> 3,                                  # largest |m|, |a|, |b| handled with native integers
+              LFP_WHEEL_NATIVE => 1 << (LFP_IVBITS - 2),                      # largest wheel modulus with native residues
+              LFP_LB           => LFP_IVBITS - 16,                            # bits of the radix of the (hi, lo) residues of larger wheels
+              LFP_LIMB_OK      => (LFP_IVBITS >= 64 ? 1          : 0),        # (hi, lo) residues need 64-bit integers
+              LFP_PACK         => (LFP_IVBITS >= 64 ? 'Q'        : 'L'),      # the wheel is stored packed,
+              LFP_PW           => (LFP_IVBITS >= 64 ? 8          : 4),        # with this many bytes per residue
+              LFP_SMALLP       => (LFP_IVBITS >= 64 ? 0x7FFFFFFF : 46340),    # p*p must fit in a native integer
+              LFP_MAX_MBITS    => 108,                                        # largest wheel modulus is 2^108
+              LFP_MAX_WHEEL    => (LFP_IVBITS >= 64 ? 1 << 27 : 1 << 25),     # at most 134M native residues (8 bytes each, packed)
+              LFP_MAX_WHEEL_L  => 1 << 26,                                    # at most 67M (hi, lo) residues (16 bytes each)
+              LFP_CHUNK        => 8192,                                       # residues unpacked at a time
+              LFP_TABLE_SIZE   => 1 << 23,                                    # period of one sieve table, in bits (1 MB)
+              LFP_MAX_TABLES   => 32,
+              LFP_WHEEL_RATIO  => 0.5,                                        # cost of building a residue / cost of visiting a candidate
+              LFP_LIMB_RATIO   => 4,                                          # the same ratio, times this, for the (hi, lo) residues
+              LFP_TABLE_FACTOR => 5,                                          # a table is at most this many times larger than the number of candidates
+              LFP_CACHE_BYTES  => (LFP_IVBITS >= 64 ? 1 << 31 : 1 << 28),     # memory limit of the cached sieves
+              LFP_CACHE_STATES => 16,                                         # and their maximum number
+              LFP_BRUTE_WIDTH  => 24,                                         # ranges not wider than this are tested directly
+             };
+
+use constant LFP_LIMB => 1 << LFP_LB;                               # radix of the (hi, lo) residues
+
 # first index i such that R[i] >= x, for the packed (8 bytes each) sorted residues R
+# memory held by a cached sieve: the wheel and the sieve tables
+sub _lfp_state_bytes {
+    my ($st) = @_;
+    my $bytes = CORE::length($st->{Rp}) + CORE::length($st->{RLp} // '');
+    $bytes += CORE::length($_->[1]) for values %{$st->{tab}};
+    return $bytes;
+}
+
 sub _lfp_lower_bound {
     my ($R, $n, $x) = @_;
     my ($lo, $hi) = (0, $n);
     while ($lo < $hi) {
         my $mid = ($lo + $hi) >> 1;
-        CORE::unpack('Q', CORE::substr($$R, $mid * 8, 8)) < $x ? ($lo = $mid + 1) : ($hi = $mid);
+        CORE::unpack(LFP_PACK, CORE::substr($$R, $mid * LFP_PW, LFP_PW)) < $x ? ($lo = $mid + 1) : ($hi = $mid);
     }
     return $lo;
 }
@@ -26403,8 +26427,8 @@ sub _lfp_lower_bound2 {
     my ($lo, $hi) = (0, $n);
     while ($lo < $hi) {
         my $mid = ($lo + $hi) >> 1;
-        my $mh  = CORE::unpack('Q', CORE::substr($$RH, $mid * 8, 8));
-        ($mh < $h or ($mh == $h and CORE::unpack('Q', CORE::substr($$RL, $mid * 8, 8)) < $l)) ? ($lo = $mid + 1) : ($hi = $mid);
+        my $mh  = CORE::unpack(LFP_PACK, CORE::substr($$RH, $mid * LFP_PW, LFP_PW));
+        ($mh < $h or ($mh == $h and CORE::unpack(LFP_PACK, CORE::substr($$RL, $mid * LFP_PW, LFP_PW)) < $l)) ? ($lo = $mid + 1) : ($hi = $mid);
     }
     return $lo;
 }
@@ -26419,7 +26443,7 @@ sub _lfp_prime_residues {
 
     my %bad;
     foreach my $f (@$forms) {
-        if ($native && $p <= 0x7FFFFFFF) {
+        if ($native && $p <= LFP_SMALLP) {
             my $am = $f->[0] % $p or next;
             $bad{($p - $f->[1] % $p) * $invmod->($am, $p) % $p} = 1;
         }
@@ -26501,11 +26525,11 @@ sub _lfp_new_sieve {
             ready        => [],
             table_pool   => [],
             wheel_primes => [],
-            mode         => 0,                     # 0: native residues in Rp, 1: residues (Rp[i], RLp[i]) in radix LFP_LIMB
+            mode         => 0,                          # 0: native residues in Rp, 1: residues (Rp[i], RLp[i]) in radix LFP_LIMB
             M            => 1,
-            Rp           => CORE::pack('Q', 0),    # the wheel: sorted residues, packed
+            Rp           => CORE::pack(LFP_PACK, 0),    # the wheel: sorted residues, packed
             RLp          => undef,
-            nR           => 1,                     # number of residues
+            nR           => 1,                          # number of residues
             tab          => {},
            };
 }
@@ -26583,24 +26607,24 @@ sub _lfp_grow_wheel {
             for (my $off = 0 ; $off < $nR ; $off += LFP_CHUNK) {
                 my $cnt = $nR - $off;
                 $cnt = LFP_CHUNK if $cnt > LFP_CHUNK;
-                foreach my $r (CORE::unpack('Q*', CORE::substr($Rp, $off * 8, $cnt * 8))) {
+                foreach my $r (CORE::unpack(LFP_PACK . '*', CORE::substr($Rp, $off * LFP_PW, $cnt * LFP_PW))) {
                     my $rho = $r % $p * $Minv % $p;
                     push @{$bucket[$_]}, $r + $Mt[$_] for @{$T[$rho]};
                 }
                 foreach my $t (0 .. $p - 1) {
                     my $b = $bucket[$t];
                     @$b or next;
-                    $out[$t] .= CORE::pack('Q*', @$b);
+                    $out[$t] .= CORE::pack(LFP_PACK . '*', @$b);
                     @$b = ();
                 }
             }
 
             $st->{Rp} = CORE::join('', @out);
-            $st->{nR} = CORE::length($st->{Rp}) >> 3;
+            $st->{nR} = CORE::length($st->{Rp}) / LFP_PW;
             $st->{M}  = $M * $p;
         }
         else {
-            if ($mnative or $p >= 4096 or (0 + "$M") * $p >= 2.0**LFP_MAX_MBITS) {
+            if (!LFP_LIMB_OK or $mnative or $p >= 4096 or (0 + "$M") * $p >= 2.0**LFP_MAX_MBITS) {
                 unshift(@{$st->{ready}}, $e) unless $from_tpool;
                 last;
             }
@@ -26609,7 +26633,7 @@ sub _lfp_grow_wheel {
             push @{$st->{wheel_primes}}, $e;
 
             my $from_native = !$st->{mode};
-            my ($Mh, $Ml) = $from_native ? ($M >> 48, $M & (LFP_LIMB - 1)) : @$st{qw(Mh Ml)};
+            my ($Mh, $Ml) = $from_native ? ($M >> LFP_LB, $M & (LFP_LIMB - 1)) : @$st{qw(Mh Ml)};
 
             my $mask  = LFP_LIMB - 1;
             my $Dp    = LFP_LIMB % $p;
@@ -26619,7 +26643,7 @@ sub _lfp_grow_wheel {
             foreach my $t (0 .. $p - 1) {
                 my $v = $Ml * $t;
                 $Mtl[$t] = $v & $mask;
-                $Mth[$t] = $Mh * $t + ($v >> 48);
+                $Mth[$t] = $Mh * $t + ($v >> LFP_LB);
             }
             my @T = map {
                 my $rho = $_;
@@ -26636,13 +26660,13 @@ sub _lfp_grow_wheel {
                 $cnt = LFP_CHUNK if $cnt > LFP_CHUNK;
                 my (@rh, @rl);
                 if ($from_native) {
-                    my @r = CORE::unpack('Q*', CORE::substr($Rp, $off * 8, $cnt * 8));
-                    @rh = map { $_ >> 48 } @r;
+                    my @r = CORE::unpack(LFP_PACK . '*', CORE::substr($Rp, $off * LFP_PW, $cnt * LFP_PW));
+                    @rh = map { $_ >> LFP_LB } @r;
                     @rl = map { $_ & $mask } @r;
                 }
                 else {
-                    @rh = CORE::unpack('Q*', CORE::substr($Rp,  $off * 8, $cnt * 8));
-                    @rl = CORE::unpack('Q*', CORE::substr($RLp, $off * 8, $cnt * 8));
+                    @rh = CORE::unpack(LFP_PACK . '*', CORE::substr($Rp,  $off * LFP_PW, $cnt * LFP_PW));
+                    @rl = CORE::unpack(LFP_PACK . '*', CORE::substr($RLp, $off * LFP_PW, $cnt * LFP_PW));
                 }
                 foreach my $i (0 .. $#rh) {
                     my ($rh, $rl) = ($rh[$i], $rl[$i]);
@@ -26657,8 +26681,8 @@ sub _lfp_grow_wheel {
                 foreach my $t (0 .. $p - 1) {
                     my $b = $bh[$t];
                     @$b or next;
-                    $oh[$t] .= CORE::pack('Q*', @$b);
-                    $ol[$t] .= CORE::pack('Q*', @{$bl[$t]});
+                    $oh[$t] .= CORE::pack(LFP_PACK . '*', @$b);
+                    $ol[$t] .= CORE::pack(LFP_PACK . '*', @{$bl[$t]});
                     @$b = ();
                     @{$bl[$t]} = ();
                 }
@@ -26667,10 +26691,10 @@ sub _lfp_grow_wheel {
             my $v = $Ml * $p;
             $st->{mode} = 1;
             $st->{Ml}   = $v & $mask;
-            $st->{Mh}   = $Mh * $p + ($v >> 48);
+            $st->{Mh}   = $Mh * $p + ($v >> LFP_LB);
             $st->{Rp}   = CORE::join('', @oh);
             $st->{RLp}  = CORE::join('', @ol);
-            $st->{nR}   = CORE::length($st->{Rp}) >> 3;
+            $st->{nR}   = CORE::length($st->{Rp}) / LFP_PW;
             $st->{M}    = Math::Prime::Util::GMP::muladdint($st->{Mh}, LFP_LIMB, $st->{Ml});
         }
 
@@ -26787,12 +26811,21 @@ sub _lfp_scanner {
     }
     else {
         my ($setr, $rstr);
+
+        # The *_ui functions of Math::GMPz take a C `unsigned long`: 32 bits on 64-bit Windows. Where that is
+        # narrower than Perl's integers, the (possibly 64-bit) residue is passed as a string instead.
         if ($mode == 3) {
-            $setr = 'Math::GMPz::Rmpz_set_ui($rz, $rh); Math::GMPz::Rmpz_mul_2exp($rz, $rz, 48); Math::GMPz::Rmpz_add_ui($rz, $rz, $rl);';
-            $rstr = 'Math::GMPz::Rmpz_get_str($rz, 10)';
+            if (LFP_LONG64) {
+                $setr = 'Math::GMPz::Rmpz_set_ui($rz, $rh); Math::GMPz::Rmpz_mul_2exp($rz, $rz, ' . LFP_LB . '); Math::GMPz::Rmpz_add_ui($rz, $rz, $rl);';
+                $rstr = 'Math::GMPz::Rmpz_get_str($rz, 10)';
+            }
+            else {
+                $setr = 'my $rs = ' . $gmp_mad . '($rh, ' . LFP_LIMB . ', $rl); Math::GMPz::Rmpz_set_str($rz, $rs, 10);';
+                $rstr = '$rs';
+            }
         }
         else {
-            $setr = 'Math::GMPz::Rmpz_set_ui($rz, $r);';
+            $setr = LFP_LONG64 ? 'Math::GMPz::Rmpz_set_ui($rz, $r);' : 'Math::GMPz::Rmpz_set_str($rz, $r, 10);';
             $rstr = '$r';
         }
         $survivor = '
@@ -26817,11 +26850,16 @@ sub _lfp_scanner {
 
     # a full chunk of residues is unpacked at a time (a packed wheel needs 4x less memory than an array)
     my $loop = $mode == 3
-      ? 'my @h = CORE::unpack("Q*", CORE::substr($$R, $s * 8, ($e - $s) * 8));
-            my @l = CORE::unpack("Q*", CORE::substr($$RL, $s * 8, ($e - $s) * 8));
+      ? 'my @h = CORE::unpack("'
+      . LFP_PACK
+      . '*", CORE::substr($$R, $s * '
+      . LFP_PW
+      . ', ($e - $s) * '
+      . LFP_PW . '));
+            my @l = CORE::unpack("' . LFP_PACK . '*", CORE::substr($$RL, $s * ' . LFP_PW . ', ($e - $s) * ' . LFP_PW . '));
             CAND: for my $i (0 .. $#h) {
                 my ($rh, $rl) = ($h[$i], $l[$i]);'
-      : 'CAND: for my $r (CORE::unpack("Q*", CORE::substr($$R, $s * 8, ($e - $s) * 8))) {';
+      : 'CAND: for my $r (CORE::unpack("' . LFP_PACK . '*", CORE::substr($$R, $s * ' . LFP_PW . ', ($e - $s) * ' . LFP_PW . '))) {';
 
     my $code = '
     sub {
@@ -26931,22 +26969,28 @@ sub _linear_forms_primes_base {
     @active = sort { $cmpabsint->($a->[0], $b->[0]) || $cmpabsint->($a->[1], $b->[1]) || $cmpint->($a->[0], $b->[0]) || $cmpint->($a->[1], $b->[1]) } @active;
 
     state %sieve_cache;
-    state @sieve_order;
+    state @sieve_order;    # least recently used first
     my $k  = CORE::join(';', map { "$_->[0],$_->[1]" } @active);
     my $st = $sieve_cache{$k};
-    if (!defined($st)) {
-        delete $sieve_cache{shift(@sieve_order)} if @sieve_order >= 16;
-        $st = $sieve_cache{$k} = _lfp_new_sieve(\@active);
-        push @sieve_order, $k;
-    }
-    elsif ($mnative && $st->{mode}) {
+    if (!defined($st) or ($mnative and $st->{mode})) {
         $st = $sieve_cache{$k} = _lfp_new_sieve(\@active);
     }
+    @sieve_order = ((grep { $_ ne $k } @sieve_order), $k);
 
     _lfp_grow_wheel($st, $W, $mnative);
     my ($M, $nR) = @$st{qw(M nR)};
     my ($R, $RL) = (\$st->{Rp}, \$st->{RLp});
     my ($Q, $tab, $used) = _lfp_build_tables($st, $W, !$mnative);
+
+    # Keep the cached sieves within LFP_CACHE_BYTES of memory (a wheel may take over 1 GB):
+    # drop the least recently used ones, never the current one.
+    {
+        my $bytes = 0;
+        $bytes += _lfp_state_bytes($sieve_cache{$_}) for @sieve_order;
+        while (@sieve_order > 1 and ($bytes > LFP_CACHE_BYTES or @sieve_order > LFP_CACHE_STATES)) {
+            $bytes -= _lfp_state_bytes(delete $sieve_cache{shift(@sieve_order)});
+        }
+    }
 
     # Native forms (when m is native, and a*m + b fits) are tested first, then the other forms; largest first
     my (@native, @big);
