@@ -2,6 +2,13 @@
 
 # Tests for `linear_forms_primes(A, B, [a1, b1], [a2, b2], ...)`
 
+func brute(A, B, *forms) {
+    A..B -> grep { |m|
+        forms.all { (_[0]*m + _[1]).is_prime }
+    }
+}
+
+# Basic linear polynomials & prime constellations
 assert_eq(linear_forms_primes(1, 41, [1, 41]),                                           %n[2, 6, 12, 18, 20, 26, 30, 32, 38])
 assert_eq(linear_forms_primes(1, 50, [1, 1]),                                            %n[1, 2, 4, 6, 10, 12, 16, 18, 22, 28, 30, 36, 40, 42, 46])
 assert_eq(linear_forms_primes(1, 100, [1, 1], [2, 1]),                                   %n[1, 2, 6, 18, 30, 36, 78, 96])
@@ -23,14 +30,139 @@ assert_eq(linear_forms_primes(1, 500, [17, 1], [23, 5]),                     %n[
 assert_eq(linear_forms_primes(1, 500, [17, 4], [15, -8], [19, 2]), %n[5, 9, 11, 65, 75, 105, 125, 159, 191, 221, 231, 291, 341, 369, 419, 461, 471, 479])
 assert_eq(linear_forms_primes(1, 500, [17, 4], [15, +8], [19, 2]), %n[5, 11, 45, 65, 105, 159, 161, 189, 221, 275, 291, 299, 431, 479])
 
-# Edge-case regression tests (large negative offset, constant forms, non-coprime forms, negative slope)
-assert_eq(linear_forms_primes(1_000_000, 1_000_010, [1, -1_000_000]), %n[1_000_002, 1_000_003, 1_000_005, 1_000_007])
-assert_eq(linear_forms_primes(600, 603, [0, 2]),                     %n[600, 601, 602, 603])
-assert_eq(linear_forms_primes(600, 603, [0, 4]),                     %n[])
-assert_eq(linear_forms_primes(-5, 5, [2, 4], [1, 2]),                %n[])
-assert_eq(linear_forms_primes(-5, 5, [2, 4], [1, 3]),                %n[-1])
-assert_eq(linear_forms_primes(1, 10, [-1, 8], [1, 2]),               %n[1, 3, 5])
+# Edge-case regression tests (empty/degenerate inputs, constant forms, non-coprime forms)
+assert_eq(linear_forms_primes(10, 5, [1, 1]),                                   %n[])
+assert_eq(linear_forms_primes(1, 100),                                          %n[])
+assert_eq(linear_forms_primes(11, 11, [1, 0], [1, 2]),                          %n[11])
+assert_eq(linear_forms_primes(12, 12, [1, 0], [1, 2]),                          %n[])
+assert_eq(linear_forms_primes(1_000_000, 1_000_010, [1, -1_000_000]),           %n[1_000_002, 1_000_003, 1_000_005, 1_000_007])
+assert_eq(linear_forms_primes(600, 603, [0, 2]),                                %n[600, 601, 602, 603])
+assert_eq(linear_forms_primes(600, 603, [0, 2], [0, 3], [0, 17]),               %n[600, 601, 602, 603])
+assert_eq(linear_forms_primes(600, 603, [0, 4]),                                %n[])
+assert_eq(linear_forms_primes(1, 20, [0, 7], [1, 2]),                           %n[1, 3, 5, 9, 11, 15, 17])
+assert_eq(linear_forms_primes(1, 20, [0, 9], [1, 2]),                           %n[])
+assert_eq(linear_forms_primes(1, 20, [0, -7], [1, 2]),                          %n[])
+assert_eq(linear_forms_primes(-5, 5, [2, 4], [1, 2]),                           %n[])
+assert_eq(linear_forms_primes(-5, 5, [2, 4], [1, 3]),                           %n[-1])
+assert_eq(linear_forms_primes(0, 5, [2, 4], [1, 3]),                            %n[])
+assert_eq(linear_forms_primes(-5, 5, [2, 4], [1, 5]),                           %n[])
+assert_eq(linear_forms_primes(-5, 5, [-3, -6], [1, 5]),                         %n[-3])
+assert_eq(linear_forms_primes(-5, 5, [-3, -6], [1, 4]),                         %n[])
+assert_eq(linear_forms_primes(1, 10, [-1, 8], [1, 2]),                          %n[1, 3, 5])
 
+# Exact endpoint hits and tiny-range (W <= 24) vs. sieved (W >= 25) boundary
+assert_eq(linear_forms_primes(11, 17, [1, 0], [1, 2]),                          %n[11, 17])
+assert_eq(linear_forms_primes(11, 107, [1, 0], [1, 2]),                         %n[11, 17, 29, 41, 59, 71, 101, 107])
+assert_eq(linear_forms_primes(100, 123, [1, 1], [2, 1]),                        brute(100, 123, [1, 1], [2, 1]))
+assert_eq(linear_forms_primes(100, 124, [1, 1], [2, 1]),                        brute(100, 124, [1, 1], [2, 1]))
+
+# Sieve-prime exceptions and immediate wheel collapse (|S_p| == 0)
+assert_eq(linear_forms_primes(1, 100, [1, 0], [1, 1]),                          %n[2])
+assert_eq(linear_forms_primes(2, 11, [1, 0], [1, 1]),                           %n[2])
+assert_eq(linear_forms_primes(1, 2, [1, 0], [1, 1]),                            %n[2])
+assert_eq(linear_forms_primes(3, 100, [1, 0], [1, 1]),                          %n[])
+assert_eq(linear_forms_primes(1, 100, [1, 0], [1, 1], [1, 2]),                  %n[])
+assert_eq(linear_forms_primes(5, 500, [1, 0], [1, 6], [1, 12], [1, 18], [1, 24]), %n[5])
+assert_eq(linear_forms_primes(6, 500, [1, 0], [1, 6], [1, 12], [1, 18], [1, 24]), %n[])
+assert_eq(linear_forms_primes(1, 100, [1, 0], [1, 2], [1, 6]),                  brute(1, 100, [1, 0], [1, 2], [1, 6]))
+
+# Form permutation invariance & progressive sieve cache reuse
+assert_eq(
+    linear_forms_primes(1, 1000, [3, 1], [1, 1], [2, 1]),
+    linear_forms_primes(1, 1000, [1, 1], [2, 1], [3, 1]),
+)
+assert_eq(
+    linear_forms_primes(1, 20_000, [2, 1], [1, 1], [3, 1]),
+    brute(1, 20_000, [1, 1], [2, 1], [3, 1]),
+)
+
+# Negative intervals and negative leading coefficients (including forms crossing <= 0)
+assert_eq(linear_forms_primes(-300, -1, [-1, 0], [-2, -1]),                     brute(-300, -1, [-1, 0], [-2, -1]))
+assert_eq(linear_forms_primes(-50, 50, [-3, 7], [2, -1], [5, 4]),               brute(-50, 50, [-3, 7], [2, -1], [5, 4]))
+assert_eq(linear_forms_primes(1, 100, [-1, 50], [1, 10]),                       brute(1, 100, [-1, 50], [1, 10]))
+assert_eq(
+    linear_forms_primes(-1000000000000000000500, -1000000000000000000000, [-1, 0], [-1, 2]),
+    brute(-1000000000000000000500, -1000000000000000000000, [-1, 0], [-1, 2]),
+)
+
+# Multi-precision offsets and bounds (a*m + b > 2^64, m crossing 2^64, and form sign changes)
+do {
+    var T1 = [[6, 340282366920938463463374607431768211457], [12, 340282366920938463463374607431768211457]]
+    var T2 = [[1, 1], [2, 1], [6, 1], [8, 1]]
+    var T3 = [[2, 1000000000000000000000000000057], [4, 1], [6, 5]]
+    var T4 = (1..4).map { [1_000_000_007 * _, 1] }
+    var A  = 10**30
+    var B  = A + 3000
+    var E  = 2**64
+
+    assert_eq(linear_forms_primes(1, 2000, T1...),              brute(1, 2000, T1...))
+    assert_eq(linear_forms_primes(1, 5000, T4...),              brute(1, 5000, T4...))
+    assert_eq(linear_forms_primes(A, B, [1, 1], [1, 3]),        brute(A, B, [1, 1], [1, 3]))
+    assert_eq(linear_forms_primes(A, B, T2...),                 brute(A, B, T2...))
+    assert_eq(linear_forms_primes(E - 500, E + 500, T3...),     brute(E - 500, E + 500, T3...))
+
+    # Native-bound reuse after big-bound cache entry with identical forms
+    assert_eq(linear_forms_primes(1, 1000, T2...),              brute(1, 1000, T2...))
+
+    # Multi-precision negative slope crossing zero inside [A, B]
+    var S = 10**25
+    assert_eq(linear_forms_primes(S, S + 500, [1, 0], [-1, S + 250]), brute(S, S + 500, [1, 0], [-1, S + 250]))
+}
+
+# 128-bit prime constellations & deep wheel/bit-table cascades
+assert_eq(
+    linear_forms_primes(340282366920938463463374607431768211457, 340282366920938463463374607431768221456, [1, 0], [1, 2]),
+    %n[340282366920938463463374607431768213887, 340282366920938463463374607431768214757],
+)
+assert_eq(
+    linear_forms_primes(1, 10_000, [1, 0], [1, 340282366920938463463374607431768211456]),
+    %n[421, 463, 757, 1783, 3301, 3907, 4201, 5647, 6067, 6337, 7933, 7963, 9547],
+)
+assert_eq(
+    linear_forms_primes(
+        78977932125503 - 1_000_000,
+        78977932125503 + 1_000_000,
+        [1, 0], (1..14).map { [1, 4 * _ * (_ + 1)] }...
+    ),
+    %n[78977932125503],
+)
+assert_eq(
+    linear_forms_primes(10**19, 10**19 + 1000, [1, 0], (1..15).map { [1, 4 * _ * (_ + 1)] }...),
+    %n[],
+)
+
+# Two-limb radix-2^48 wheel expansion on 64-bit Perl (and 32-bit wheel + bit-tables on 32-bit Perl)
+do {
+    var primorial_19 = 9699690    # 2 * 3 * 5 * 7 * 11 * 13 * 17 * 19
+    var pair_forms   = [[1, 0], (1..20).map { [1, primorial_19 * _] }...]
+    var A            = 10**22
+    var B            = A + 2000
+    assert_eq(linear_forms_primes(A, B, pair_forms...), brute(A, B, pair_forms...))
+}
+
+# Cunningham chains (1st and 2nd kind), symmetric prime constellations, and bi-twin chains
+assert_eq(
+    linear_forms_primes(1, 2000, [1, 0], [2, 1], [4, 3], [8, 7], [16, 15]),
+    brute(1, 2000, [1, 0], [2, 1], [4, 3], [8, 7], [16, 15]),
+)
+assert_eq(
+    linear_forms_primes(1, 5000, [1, 0], [2, -1], [4, -3], [8, -7], [16, -15]),
+    brute(1, 5000, [1, 0], [2, -1], [4, -3], [8, -7], [16, -15]),
+)
+assert_eq(
+    linear_forms_primes(10, 5000, [1, -6], [1, -2], [1, 2], [1, 6]),
+    brute(10, 5000, [1, -6], [1, -2], [1, 2], [1, 6]),
+)
+assert_eq(
+    linear_forms_primes(10, 10_000, [1, -8], [1, -6], [1, -2], [1, 2], [1, 6], [1, 8]),
+    brute(10, 10_000, [1, -8], [1, -6], [1, -2], [1, 2], [1, 6], [1, 8]),
+)
+assert_eq(
+    linear_forms_primes(1, 5000, [1, -1], [1, 1], [2, -1], [2, 1]),
+    brute(1, 5000, [1, -1], [1, 1], [2, -1], [2, 1]),
+)
+
+# OEIS sequence verification
 func f(n, multiple = 1, alpha = 1) {
     var terms = (1..n).map { [multiple * _, alpha] }
 
@@ -38,16 +170,16 @@ func f(n, multiple = 1, alpha = 1) {
     var B = 2 * A
 
     loop {
-        var arr = linear_forms_primes(A, B, terms...)
-        return arr[0] if !arr.is_empty
+        var term = linear_forms_primes_first(A, B, terms...)
+        return term if defined(term)
 
         A = B + 1
         B = 2 * A
     }
 }
 
-assert_eq((1..8).map { f(_, 1, +1) }, %n[1, 1, 2, 330, 10830, 25410, 512820, 512820])     # A088250
-assert_eq((1..8).map { f(_, 1, -1) }, %n[3, 3, 4, 6, 6, 154770, 2894220, 2894220])        # A088651
+assert_eq((1..8).map { f(_, 1, +1) }, %n[1, 1, 2, 330, 10830, 25410, 512820, 512820])      # A088250
+assert_eq((1..8).map { f(_, 1, -1) }, %n[3, 3, 4, 6, 6, 154770, 2894220, 2894220])         # A088651
 assert_eq((1..8).map { f(_, 9, +1) }, %n[2, 2, 4, 170, 9860, 23450, 56980, 56980])         # A372238
 assert_eq((1..8).map { f(_, 2, -1) }, %n[2, 2, 2, 3, 3, 77385, 1447110, 1447110])          # A124492
 assert_eq((1..8).map { f(_, 2, +1) }, %n[1, 1, 1, 165, 5415, 12705, 256410, 256410])       # A071576
@@ -66,21 +198,23 @@ assert_eq((1..8).map { f(_, 1, -23) }, %n[25, 26, 30, 30, 30, 30, 142380, 131901
 assert_eq((1..6).map { f(_, 1, +101) }, %n[2, 6, 96, 180, 3990, 1683990])
 assert_eq((1..6).map { f(_, 1, -101) }, %n[103, 104, 104, 240, 3630, 78540])
 
-assert_eq(linear_forms_primes(1, 1e3, [2, 1], [4, 1], [6, 1]),                            %n[1, 3, 18, 105, 135, 153, 165, 168, 300, 363, 585, 618, 648, 765, 828]) # A124408
+assert_eq(linear_forms_primes(1, 1e3, [2, 1], [4, 1], [6, 1]),                            %n[1, 3, 18, 105, 135, 153, 165, 168, 300, 363, 585, 618, 648, 765, 828])  # A124408
 assert_eq(linear_forms_primes(1, 1e4, [2, 1], [4, 1], [6, 1], [8, 1]),                    %n[165, 765, 1530, 2130, 2475, 3420, 5415, 7695, 9060])                    # A124409
 assert_eq(linear_forms_primes(1, 1e5, [2, 1], [4, 1], [6, 1], [8, 1], [10, 1]),           %n[5415, 12705, 13020, 44370, 82950, 98280])                               # A124410
 assert_eq(linear_forms_primes(1, 1e6, [2, 1], [4, 1], [6, 1], [8, 1], [10, 1], [12, 1]),  %n[12705, 13020, 105525, 256410, 966840])                                  # A124411
 
 # The least Chernick's "universal form" Carmichael number with n prime factors
 func chernick_carmichael(n) {
-    var terms = [6, 12, (1 .. n-2).map { 9 * (1 << _) }...].map { [_, 1] }
+
+    var v = n >= 4 ? (n-4) : 0
+    var terms = [6, 12, (1 .. n-2).map { 9 * (1 << _) }...].map { [_ << v, 1] }
 
     var A = 1
     var B = 2 * A
 
     loop {
-        var arr = linear_forms_primes(A, B, terms...).grep { .valuation(2) >= n - 4 }
-        return arr[0] if !arr.is_empty
+        var term = linear_forms_primes_first(A, B, terms...)
+        return term<<v if defined(term)
 
         A = B + 1
         B = 2 * A
@@ -90,4 +224,3 @@ func chernick_carmichael(n) {
 assert_eq((3..8).map { chernick_carmichael(_) }, %n[1, 1, 380, 380, 780320, 950560])
 
 say "** All tests passed!"
-

@@ -26946,11 +26946,7 @@ sub _lfp_scanner {
       . ', ($chunk_end - $chunk_start) * '
       . LFP_PACK_BYTES . '));
             my @lo_chunk = CORE::unpack("'
-      . LFP_PACK
-      . '*", CORE::substr($$wheel_lo_pack, $chunk_start * '
-      . LFP_PACK_BYTES
-      . ', ($chunk_end - $chunk_start) * '
-      . LFP_PACK_BYTES . '));
+      . LFP_PACK . '*", CORE::substr($$wheel_lo_pack, $chunk_start * ' . LFP_PACK_BYTES . ', ($chunk_end - $chunk_start) * ' . LFP_PACK_BYTES . '));
             CAND: for my $i (0 .. $#hi_chunk) {
                 my ($rh, $rl) = ($hi_chunk[$i], $lo_chunk[$i]);'
       : 'CAND: for my $r (CORE::unpack("'
@@ -27200,15 +27196,21 @@ sub _linear_forms_primes_base {
     return _array([map { _set_int($_) } @solutions]);
 }
 
-sub linear_forms_primes {
+sub linear_forms {
     my ($A, $B, @pairs) = @_;
     _linear_forms_primes_base($A, $B, \@pairs);
 }
 
-sub linear_forms_primes_first {
+*linear_forms_primes = \&linear_forms;
+*sieve_linear_forms  = \&linear_forms;
+
+sub linear_forms_first {
     my ($A, $B, @pairs) = @_;
     _linear_forms_primes_base($A, $B, \@pairs, 1)->[0];
 }
+
+*linear_forms_primes_first = \&linear_forms_first;
+*sieve_linear_forms_first  = \&linear_forms_first;
 
 sub composites {
     my ($from, $to) = @_;
