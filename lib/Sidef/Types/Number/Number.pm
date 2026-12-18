@@ -30138,117 +30138,153 @@ sub _lucas_factor {
     }
 
     if (!defined($j)) {
-        my @factors = __SUB__->($n, 1, $tries);
-        @factors = map { _is_prob_prime($_) ? $_ : __SUB__->($_, -1, $tries) } @factors;
-        return @factors;
+        return map { _is_prob_prime($_) ? $_ : __SUB__->($_, -1, $tries) } __SUB__->($n, 1, $tries);
     }
 
     state $npj = Math::GMPz::Rmpz_init_nobless();    # n + j
 
     ($j < 0)
       ? Math::GMPz::Rmpz_sub_ui($npj, $n, -$j)
-      : Math::GMPz::Rmpz_add_ui($npj, $n, +$j);
+      : Math::GMPz::Rmpz_add_ui($npj, $n, $j);
 
     my $s = Math::GMPz::Rmpz_scan1($npj, 0) || return ($n);
 
-    Math::GMPz::Rmpz_div_2exp($npj, $npj, $s);       # (n+j) >> s
+    Math::GMPz::Rmpz_div_2exp($npj, $npj, $s);       # (n + j) >> s
     my $dstr = Math::GMPz::Rmpz_get_str($npj, 10);
 
     $tries //= 1 + CORE::int(100 / $s);
 
     my $PQ_limit = $LUCAS_PQ_LIMIT;
 
-    state $g = Math::GMPz::Rmpz_init();
-    state $t = Math::GMPz::Rmpz_init();
-    state $N = Math::GMPz::Rmpz_init();
+    my $N = Math::GMPz::Rmpz_init();
+    my $g = Math::GMPz::Rmpz_init();
+    my $t = Math::GMPz::Rmpz_init();
 
-    my @all_factors;
+    state $U1  = Math::GMPz::Rmpz_init_nobless();
+    state $V1  = Math::GMPz::Rmpz_init_nobless();
+    state $Q1  = Math::GMPz::Rmpz_init_nobless();
+    state $u2  = Math::GMPz::Rmpz_init_nobless();
+    state $vmp = Math::GMPz::Rmpz_init_nobless();
 
     Math::GMPz::Rmpz_set($N, $n);
+    my $Nstr    = Math::GMPz::Rmpz_get_str($N, 10);
+    my $N_dirty = 0;
 
-    my $nstr = Math::GMPz::Rmpz_get_str($n, 10);
+    my @all_factors;
+    my %seen;
 
+    my $record_factor = sub {
+        my ($f) = @_;
+        my $key = Math::GMPz::Rmpz_get_str($f, 16);
+        return if $seen{$key}++;
+        push @all_factors, Math::GMPz::Rmpz_init_set($f);
+    };
+
+  OUTER:
     foreach my $i (1 .. $tries) {
 
         my $P = 1 + CORE::int(CORE::rand($PQ_limit));
-        my $Q = 1 + CORE::int(CORE::rand($PQ_limit));
-
-        $Q *= -1 if (CORE::rand(1) < 0.5);
+        my $r = CORE::int(CORE::rand(2 * $PQ_limit)) - $PQ_limit;
+        my $Q = ($r >= 0) ? $r + 1 : $r;
 
         my $delta = $P * $P - 4 * $Q;
 
-        next
-          if (
-              HAS_PRIME_UTIL
-              ? Math::Prime::Util::is_square($delta)
-              : Math::Prime::Util::GMP::is_square($delta)
-             );
+        if ($delta == 0) {
+            next;
+        }
+        elsif ($delta > 0) {
+            if (
+                HAS_PRIME_UTIL
+                ? Math::Prime::Util::is_square($delta)
+                : Math::Prime::Util::GMP::is_square($delta)
+              ) {
+                next;
+            }
+        }
 
-        my ($U1, $V1, $Q1) =
-          map { Math::GMPz::Rmpz_init_set_str($_, 10) } Math::Prime::Util::GMP::lucas_sequence($nstr, $P, $Q, $dstr);
+        if ($N_dirty) {
+            $Nstr    = Math::GMPz::Rmpz_get_str($N, 10);
+            $N_dirty = 0;
+        }
+
+        my ($u_str, $v_str, $q_str) = Math::Prime::Util::GMP::lucas_sequence($Nstr, $P, $Q, $dstr);
+
+        Math::GMPz::Rmpz_set_str($U1, $u_str, 10);
+        Math::GMPz::Rmpz_set_str($V1, $v_str, 10);
+        Math::GMPz::Rmpz_set_str($Q1, $q_str, 10) if $s > 1;
 
         for my $k (1 .. $s) {
 
-            foreach my $x ($U1, $V1, $P) {
+            # Precompute U_{2k} = U_k * V_k mod N and V_k - P.
+            # Batch-test gcd(U_k * V_k * (V_k - P), N); split individually on hit.
+            Math::GMPz::Rmpz_mul($u2, $U1, $V1);
+            Math::GMPz::Rmpz_mod($u2, $u2, $N);
+            Math::GMPz::Rmpz_sub_ui($vmp, $V1, $P);
+            Math::GMPz::Rmpz_mul($t, $u2, $vmp);
+            Math::GMPz::Rmpz_gcd($g, $t, $N);
 
-                if (ref($x)) {
-                    Math::GMPz::Rmpz_gcd($g, $x, $n);
-                }
-                else {
-                    Math::GMPz::Rmpz_sub_ui($g, $V1, $x);
-                    Math::GMPz::Rmpz_gcd($g, $g, $n);
-                }
+            if (Math::GMPz::Rmpz_cmp_ui($g, 1) > 0) {
 
-                if (Math::GMPz::Rmpz_cmp_ui($g, 1) > 0 and Math::GMPz::Rmpz_cmp($g, $n) < 0) {
+                for my $x ($U1, $V1, $vmp) {
+                    Math::GMPz::Rmpz_gcd($g, $x, $N);
 
-                    Math::GMPz::Rmpz_gcd($t, $N, $g);
-
-                    if (Math::GMPz::Rmpz_cmp_ui($t, 1) > 0 and Math::GMPz::Rmpz_cmp($t, $N) < 0) {
-                        if (_is_prob_prime($t)) {
-                            Math::GMPz::Rmpz_remove($N, $N, $t);
-                            push @all_factors, Math::GMPz::Rmpz_init_set($t);
+                    if (    Math::GMPz::Rmpz_cmp_ui($g, 1) > 0
+                        and Math::GMPz::Rmpz_cmp($g, $N) < 0) {
+                        if (_is_prob_prime($g)) {
+                            Math::GMPz::Rmpz_remove($N, $N, $g);
+                            $record_factor->($g);
+                            $N_dirty = 1;
                         }
                         else {
-                            Math::GMPz::Rmpz_divexact($t, $N, $t);
+                            $record_factor->($g);
+                            Math::GMPz::Rmpz_divexact($t, $N, $g);
+
                             if (_is_prob_prime($t)) {
                                 Math::GMPz::Rmpz_remove($N, $N, $t);
-                                push @all_factors, Math::GMPz::Rmpz_init_set($t);
+                                $record_factor->($t);
+                                $N_dirty = 1;
                             }
                         }
+
+                        if (Math::GMPz::Rmpz_fits_ulong_p($N)) {
+                            if (Math::GMPz::Rmpz_cmp_ui($N, 1) > 0) {
+                                push @all_factors, _factor(Math::GMPz::Rmpz_get_ui($N));
+                            }
+                            last OUTER;
+                        }
+
+                        if (_is_prob_prime($N)) {
+                            last OUTER;
+                        }
                     }
-
-                    push @all_factors, Math::GMPz::Rmpz_init_set($g);
-
-                    if (scalar(@all_factors) >= 5 or Math::GMPz::Rmpz_fits_ulong_p($N) or _is_prob_prime(Math::GMPz::Rmpz_get_str($N, 10))) {
-                        return map { $$_ } @{((bless \$n)->gcd_factors(_array([map { bless \$_ } @all_factors])))};
-                    }
-
-                    # Recursive approach
-                    #~ Math::GMPz::Rmpz_divexact($t, $n, $g);
-
-                    #~ my @g_factors = (_is_prob_prime($g) ? Math::GMPz::Rmpz_init_set($g) : __SUB__->(Math::GMPz::Rmpz_init_set($g)));
-                    #~ my @t_factors = (_is_prob_prime($t) ? Math::GMPz::Rmpz_init_set($t) : __SUB__->(Math::GMPz::Rmpz_init_set($t)));
-
-                    #~ return (@g_factors, @t_factors);
                 }
             }
 
-            Math::GMPz::Rmpz_mul($U1, $U1, $V1);
-            Math::GMPz::Rmpz_mod($U1, $U1, $n);
-            Math::GMPz::Rmpz_powm_ui($V1, $V1, 2, $n);
+            last if $k == $s;
+
+            Math::GMPz::Rmpz_swap($U1, $u2);
+            Math::GMPz::Rmpz_mul($V1, $V1, $V1);
             Math::GMPz::Rmpz_submul_ui($V1, $Q1, 2);
-            Math::GMPz::Rmpz_powm_ui($Q1, $Q1, 2, $n);
+            Math::GMPz::Rmpz_mod($V1, $V1, $N);
+
+            if ($k < $s - 1) {
+                Math::GMPz::Rmpz_mul($Q1, $Q1, $Q1);
+                Math::GMPz::Rmpz_mod($Q1, $Q1, $N);
+            }
         }
     }
 
     if (@all_factors) {
-        return map { $$_ } @{((bless \$n)->gcd_factors(_array([map { bless \$_ } @all_factors])))};
+        return map { $$_ } @{(bless \$n)->gcd_factors(_array([map { bless \$_ } @all_factors]))};
     }
 
-    my @holf_factors = Math::Prime::Util::GMP::holf_factor($nstr, 10_000);
+    my @holf_factors = Math::Prime::Util::GMP::holf_factor($Nstr, 10_000);
 
-    if (scalar(@holf_factors) > 1) {
-        return (map { _is_prob_prime($_) ? $_ : __SUB__->($_, $j) } map { Math::GMPz::Rmpz_init_set_str($_, 10) } @holf_factors);
+    if (@holf_factors > 1) {
+        return map {
+            my $f = Math::GMPz::Rmpz_init_set_str($_, 10);
+            _is_prob_prime($f) ? $f : __SUB__->($f, $j, $tries);
+        } @holf_factors;
     }
 
     return ($n);
@@ -30262,7 +30298,7 @@ sub lucas_factor {
 
     if (defined($j)) {
         ref($j) eq __PACKAGE__ or _valid(\$j);
-        $j = _any2si($$j) // undef;
+        $j = _any2si($$j);
     }
 
     if (defined($tries)) {
@@ -30270,7 +30306,8 @@ sub lucas_factor {
         $tries = _any2ui($$tries) || return _array([_set_int($n)]);
     }
 
-    my @factors = sort { $$a <=> $$b } map { bless \$_ } _lucas_factor($n, $j, $tries);
+    my @factors = map { bless \$_ }
+      sort { $a <=> $b } _lucas_factor($n, $j, $tries);
 
     _array(\@factors);
 }
