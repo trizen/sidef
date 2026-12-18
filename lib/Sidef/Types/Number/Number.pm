@@ -30009,6 +30009,19 @@ sub _miller_factor {
         return _factor(Math::GMPz::Rmpz_get_ui($n));
     }
 
+    # Strip all factors of 2 before _is_prob_prime (every even n > 2 is composite).
+    my $v2 = Math::GMPz::Rmpz_scan1($n, 0);
+
+    if ($v2 > 0) {
+        my $odd = Math::GMPz::Rmpz_init();
+        Math::GMPz::Rmpz_div_2exp($odd, $n, $v2);
+
+        # Allocate distinct Math::GMPz objects (avoid `($obj) x $v2` aliasing).
+        my @twos = map { Math::GMPz::Rmpz_init_set_ui(2) } 1 .. $v2;
+        return @twos if Math::GMPz::Rmpz_cmp_ui($odd, 1) == 0;
+        return (@twos, __SUB__->($odd, $tries));
+    }
+
     if (_is_prob_prime($n)) {
         return ($n);
     }
@@ -30072,7 +30085,8 @@ sub _miller_factor {
 
         foreach my $k (0 .. $r) {
 
-            my $N_changed = 0;
+            my $N_changed      = 0;
+            my $has_cofactor_t = 0;
 
             # On k < r, x_k + 1 is covered on the next step via x_{k+1} - 1 = (x_k - 1)(x_k + 1).
             # On k == r, test x_r + 1 directly instead of performing a discarded final square.
@@ -30103,6 +30117,10 @@ sub _miller_factor {
                             $record_factor->($t);
                             $N_changed = 1;
                         }
+                        else {
+                            # $t holds the complementary composite cofactor N / g.
+                            $has_cofactor_t = 1;
+                        }
                     }
 
                     last OUTER if $finalize_if_done->();
@@ -30122,9 +30140,18 @@ sub _miller_factor {
             Math::GMPz::Rmpz_mul($x, $x, $x);
             Math::GMPz::Rmpz_mod($x, $x, $N);
 
-            last
-              if Math::GMPz::Rmpz_cmp_ui($x, 1) == 0
-              or Math::GMPz::Rmpz_cmp($x, $Nm1) == 0;
+            if (Math::GMPz::Rmpz_cmp_ui($x, 1) == 0) {
+
+                # When x_prev^2 == 1 (mod N) with $N_changed == 0 and 1 < g < N,
+                # $t == N / g == gcd(x_prev + 1, N).
+                if ($has_cofactor_t) {
+                    $record_factor->($t);
+                    last OUTER if $finalize_if_done->();
+                }
+                last;
+            }
+
+            last if Math::GMPz::Rmpz_cmp($x, $Nm1) == 0;
         }
     }
 
