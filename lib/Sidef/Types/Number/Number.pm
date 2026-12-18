@@ -10738,83 +10738,79 @@ sub digits {
     }
 #>>>
 
+    # When B < 2^31, use Math::Prime::Util::GMP::todigits().
+    if (Math::GMPz::Rmpz_cmp_ui($k, 1 << 31) < 0) {
+        return _array([map { bless \$_ } CORE::reverse(Math::Prime::Util::GMP::todigits(Math::GMPz::Rmpz_get_str($n, 10), Math::GMPz::Rmpz_get_ui($k)))]);
+    }
+
     # Subquadratic Algorithm 1.26 FastIntegerOutput from "Modern Computer Arithmetic v0.5.9"
-    if (Math::GMPz::Rmpz_fits_ulong_p($k)) {
+    my $A = $n;
+    my $B = $k;
 
-        my $A = $n;
-        my $B = Math::GMPz::Rmpz_get_ui($k);
+    # Power Tree Precomputation
+    # Minimal list of successive squares: B, B^2, B^4, B^8, ...
+    my @powers;
+    my $p = $B;
+    while (Math::GMPz::Rmpz_cmp($p, $A) <= 0) {
+        push @powers, $p;
+        my $next_p = Math::GMPz::Rmpz_init();
+        Math::GMPz::Rmpz_mul($next_p, $p, $p);
+        $p = $next_p;
+    }
+    push @powers, $p if !@powers;
 
-        # When B < 2^31, use Math::Prime::Util::GMP::todigits().
-        if ($B < 2147483647) {
-            return _array([map { bless \$_ } CORE::reverse(Math::Prime::Util::GMP::todigits(Math::GMPz::Rmpz_get_str($n, 10), $B))]);
+    my @Q_pool = map { Math::GMPz::Rmpz_init() } 0 .. $#powers;
+    my @R_pool = map { Math::GMPz::Rmpz_init() } 0 .. $#powers;
+
+    # Safe native unsigned long copy of $B (only used when $n >= $B fits in ulong)
+    my $b_ui = Math::GMPz::Rmpz_fits_ulong_p($B) ? Math::GMPz::Rmpz_get_ui($B) : undef;
+
+    my @digits = map { bless \$_ } sub {
+        my ($n, $k) = @_;
+
+        # Base case 1: 0 <= n < B is already a single base-B digit (works even when B > ULONG_MAX)
+        if (Math::GMPz::Rmpz_cmp($n, $B) < 0) {
+            return () if Math::GMPz::Rmpz_sgn($n) == 0;
+            return Math::GMPz::Rmpz_fits_ulong_p($n)
+              ? Math::GMPz::Rmpz_get_ui($n)
+              : Math::GMPz::Rmpz_init_set($n);
         }
 
-        # Power Tree Precomputation
-        # We precompute a minimal list of successive squares: B, B^2, B^4, B^8, ...
-        my @powers;
-        my $p = Math::GMPz::Rmpz_init_set_ui($B);
-        while (Math::GMPz::Rmpz_cmp($p, $A) <= 0) {
-            push @powers, $p;
-            my $next_p = Math::GMPz::Rmpz_init();
-            Math::GMPz::Rmpz_mul($next_p, $p, $p);
-            $p = $next_p;
+        # Base case 2: cut recursion early when n (and therefore B) fits in unsigned long
+        if (Math::GMPz::Rmpz_fits_ulong_p($n)) {
+            my $v = Math::GMPz::Rmpz_get_ui($n);
+            my ($m, @d);
+            while ($v) {
+                ($v, $m) =
+                  HAS_PRIME_UTIL
+                  ? Math::Prime::Util::divrem($v, $b_ui)
+                  : Math::Prime::Util::GMP::divrem($v, $b_ui);
+                push @d, $m;
+            }
+            return @d;
         }
-        push @powers, $p if !@powers;
 
-        my @Q_pool = map { Math::GMPz::Rmpz_init() } 0 .. $#powers;
-        my @R_pool = map { Math::GMPz::Rmpz_init() } 0 .. $#powers;
+        # Trace down the precomputed base-power index
+        while ($k > 0 and Math::GMPz::Rmpz_cmp($powers[$k], $n) > 0) {
+            $k--;
+        }
 
-        my @digits = map { bless \$_ } sub {
-            my ($A, $k) = @_;
+        my $Q = $Q_pool[$k];
+        my $R = $R_pool[$k];
+        Math::GMPz::Rmpz_divmod($Q, $R, $n, $powers[$k]);
 
-            # Cut the recursion early
-            if (Math::GMPz::Rmpz_fits_ulong_p($A)) {
-                my $v = Math::GMPz::Rmpz_get_ui($A);
-                my ($m, @digits);
-                while ($v) {
-                    ($v, $m) =
-                      HAS_PRIME_UTIL
-                      ? Math::Prime::Util::divrem($v, $B)
-                      : Math::Prime::Util::GMP::divrem($v, $B);
-                    push @digits, $m;
-                }
-                return @digits;
-            }
+        my $expected_digits = 1 << $k;
 
-            # Trace down the precomputed base-power index
-            while ($k > 0 and Math::GMPz::Rmpz_cmp($powers[$k], $A) > 0) {
-                $k--;
-            }
+        my $next_k = $k > 0 ? $k - 1 : 0;
+        my @right  = __SUB__->($R, $next_k);
+        my @left   = __SUB__->($Q, $next_k);
 
-            my $Q = $Q_pool[$k];
-            my $R = $R_pool[$k];
-            Math::GMPz::Rmpz_divmod($Q, $R, $A, $powers[$k]);
+        push @right, (0) x ($expected_digits - scalar(@right));
+        return (@right, @left);
+      }
+      ->($A, $#powers);
 
-            my $expected_digits = 1 << $k;
-
-            my @right = __SUB__->($R, $k - 1);
-            my @left  = __SUB__->($Q, $k - 1);
-
-            push @right, (0) x ($expected_digits - scalar(@right));
-            (@right, @left);
-          }
-          ->($A, $#powers);
-
-        return _array(\@digits);
-    }
-
-    # This algorithm will be used only when base > ULONG_MAX
-    my @digits;
-
-    $n = Math::GMPz::Rmpz_init_set($n);    # copy
-
-    while (Math::GMPz::Rmpz_sgn($n) > 0) {
-        my $m = Math::GMPz::Rmpz_init();
-        Math::GMPz::Rmpz_divmod($n, $m, $n, $k);
-        push @digits, bless \$m;
-    }
-
-    _array(\@digits);
+    return _array(\@digits);
 }
 
 sub __digits2num__ {
