@@ -30013,92 +30013,132 @@ sub _miller_factor {
         return ($n);
     }
 
-    state $nm1 = Math::GMPz::Rmpz_init_nobless();    # n-1
-    state $d   = Math::GMPz::Rmpz_init_nobless();    # (n-1) >> s
+    state $Nm1 = Math::GMPz::Rmpz_init_nobless();    # N - 1
+    state $d   = Math::GMPz::Rmpz_init_nobless();    # (n - 1) >> s
+    state $x   = Math::GMPz::Rmpz_init_nobless();
 
-    Math::GMPz::Rmpz_sub_ui($nm1, $n, 1);
+    state $N = Math::GMPz::Rmpz_init();
+    state $g = Math::GMPz::Rmpz_init();
+    state $t = Math::GMPz::Rmpz_init();
 
-    my $s = Math::GMPz::Rmpz_scan1($nm1, 0) || return ($n);
+    Math::GMPz::Rmpz_sub_ui($Nm1, $n, 1);
+
+    my $s = Math::GMPz::Rmpz_scan1($Nm1, 0) || return ($n);
     my $r = $s - 1;
 
-    Math::GMPz::Rmpz_div_2exp($d, $nm1, $s);
+    Math::GMPz::Rmpz_div_2exp($d, $Nm1, $s);
 
     $tries //= 1 + CORE::int(200 / $s);
 
-    state $x = Math::GMPz::Rmpz_init();
-    state $g = Math::GMPz::Rmpz_init();
-    state $t = Math::GMPz::Rmpz_init();
-    state $N = Math::GMPz::Rmpz_init();
+    Math::GMPz::Rmpz_set($N, $n);
 
     my @all_factors;
 
-    Math::GMPz::Rmpz_set($N, $n);
+    my $record_factor = sub {
+        push @all_factors, Math::GMPz::Rmpz_init_set($_[0]);
+    };
 
+    my $finalize_if_done = sub {
+        if (Math::GMPz::Rmpz_fits_ulong_p($N)) {
+            if (Math::GMPz::Rmpz_cmp_ui($N, 1) > 0) {
+                push @all_factors, _factor(Math::GMPz::Rmpz_get_ui($N));
+            }
+            return 1;
+        }
+        return 1 if _is_prob_prime($N);
+        return 0;
+    };
+
+  OUTER:
     for (1 .. $tries) {
 
         my $p = _random_prime(ULONG_MAX >> 1);
-        Math::GMPz::Rmpz_set_ui($g, $p);
-        Math::GMPz::Rmpz_powm($x, $g, $d, $n);
 
-        next if (Math::GMPz::Rmpz_cmp_ui($x, 1) == 0);
+        if (Math::GMPz::Rmpz_divisible_ui_p($N, $p)) {
+            Math::GMPz::Rmpz_set_ui($g, $p);
+            Math::GMPz::Rmpz_remove($N, $N, $g);
+            $record_factor->($g);
+            last OUTER if $finalize_if_done->();
+            Math::GMPz::Rmpz_sub_ui($Nm1, $N, 1);
+            next;
+        }
+
+        Math::GMPz::Rmpz_set_ui($g, $p);
+        Math::GMPz::Rmpz_powm($x, $g, $d, $N);
+
+        next
+          if Math::GMPz::Rmpz_cmp_ui($x, 1) == 0
+          or Math::GMPz::Rmpz_cmp($x, $Nm1) == 0;
 
         foreach my $k (0 .. $r) {
 
-            last if (Math::GMPz::Rmpz_cmp($x, $nm1) == 0);
+            my $N_changed = 0;
 
-            # gcd(x +/- 1, n) may be a non-trivial factor of n
-            Math::GMPz::Rmpz_sub_ui($g, $x, 1);
-            Math::GMPz::Rmpz_gcd($g, $g, $n);
+            # On k < r, x_k + 1 is covered on the next step via x_{k+1} - 1 = (x_k - 1)(x_k + 1).
+            # On k == r, test x_r + 1 directly instead of performing a discarded final square.
+            for my $sign ($k == $r ? (-1, 1) : (-1)) {
 
-            if (Math::GMPz::Rmpz_cmp_ui($g, 1) > 0 and Math::GMPz::Rmpz_cmp($g, $n) < 0) {
+                if ($sign < 0) {
+                    Math::GMPz::Rmpz_sub_ui($g, $x, 1);
+                }
+                else {
+                    Math::GMPz::Rmpz_add_ui($g, $x, 1);
+                }
 
-                Math::GMPz::Rmpz_gcd($t, $N, $g);
+                Math::GMPz::Rmpz_gcd($g, $g, $N);
 
-                if (Math::GMPz::Rmpz_cmp_ui($t, 1) > 0 and Math::GMPz::Rmpz_cmp($t, $N) < 0) {
-                    if (_is_prob_prime($t)) {
-                        Math::GMPz::Rmpz_remove($N, $N, $t);
-                        push @all_factors, Math::GMPz::Rmpz_init_set($t);
+                if (    Math::GMPz::Rmpz_cmp_ui($g, 1) > 0
+                    and Math::GMPz::Rmpz_cmp($g, $N) < 0) {
+                    if (_is_prob_prime($g)) {
+                        Math::GMPz::Rmpz_remove($N, $N, $g);
+                        $record_factor->($g);
+                        $N_changed = 1;
                     }
                     else {
-                        Math::GMPz::Rmpz_divexact($t, $N, $t);
+                        $record_factor->($g);
+                        Math::GMPz::Rmpz_divexact($t, $N, $g);
+
                         if (_is_prob_prime($t)) {
                             Math::GMPz::Rmpz_remove($N, $N, $t);
-                            push @all_factors, Math::GMPz::Rmpz_init_set($t);
+                            $record_factor->($t);
+                            $N_changed = 1;
                         }
                     }
+
+                    last OUTER if $finalize_if_done->();
                 }
-
-                push @all_factors, Math::GMPz::Rmpz_init_set($g);
-
-                if (scalar(@all_factors) >= 10 or Math::GMPz::Rmpz_fits_ulong_p($N) or _is_prob_prime(Math::GMPz::Rmpz_get_str($N, 10))) {
-                    return map { $$_ } @{((bless \$n)->gcd_factors(_array([map { bless \$_ } @all_factors])))};
-                }
-
-                # Recursive approach
-                #~ Math::GMPz::Rmpz_divexact($t, $n, $g);
-
-                #~ my @g_factors = (_is_prob_prime($g) ? Math::GMPz::Rmpz_init_set($g) : __SUB__->(Math::GMPz::Rmpz_init_set($g)));
-                #~ my @t_factors = (_is_prob_prime($t) ? Math::GMPz::Rmpz_init_set($t) : __SUB__->(Math::GMPz::Rmpz_init_set($t)));
-
-                #~ return (@g_factors, @t_factors);
             }
 
-            Math::GMPz::Rmpz_powm_ui($x, $x, 2, $n);
-            last if (Math::GMPz::Rmpz_cmp_ui($x, 1) == 0);
+            last if $k == $r;
+
+            if ($N_changed) {
+                Math::GMPz::Rmpz_sub_ui($Nm1, $N, 1);
+                Math::GMPz::Rmpz_mod($x, $x, $N);
+                last
+                  if Math::GMPz::Rmpz_cmp_ui($x, 1) == 0
+                  or Math::GMPz::Rmpz_cmp($x, $Nm1) == 0;
+            }
+
+            Math::GMPz::Rmpz_mul($x, $x, $x);
+            Math::GMPz::Rmpz_mod($x, $x, $N);
+
+            last
+              if Math::GMPz::Rmpz_cmp_ui($x, 1) == 0
+              or Math::GMPz::Rmpz_cmp($x, $Nm1) == 0;
         }
     }
 
     if (@all_factors) {
-        return map { $$_ } @{((bless \$n)->gcd_factors(_array([map { bless \$_ } @all_factors])))};
+        return map { $$_ } @{(bless \$n)->gcd_factors(_array([map { bless \$_ } @all_factors]))};
     }
 
     my @holf_factors = Math::Prime::Util::GMP::holf_factor(Math::GMPz::Rmpz_get_str($n, 10), 10_000);
 
-    if (scalar(@holf_factors) > 1) {
-        return (
-                map { _is_prob_prime($_) ? $_ : __SUB__->($_) }
-                map { Math::GMPz::Rmpz_init_set_str($_, 10) } @holf_factors
-               );
+    if (@holf_factors > 1) {
+        return map {
+            my $f = Math::GMPz::Rmpz_init_set_str($_, 10);
+            _is_prob_prime($f) ? $f : __SUB__->($f);
+        } @holf_factors;
     }
 
     return ($n);
@@ -30115,7 +30155,7 @@ sub miller_factor {
         $tries = _any2ui($$tries) || return _array([_set_int($n)]);
     }
 
-    my @factors = sort { $$a <=> $$b } map { bless \$_ } _miller_factor($n, $tries);
+    my @factors = map { bless \$_ } sort { $a <=> $b } _miller_factor($n, $tries);
 
     _array(\@factors);
 }
@@ -30156,9 +30196,9 @@ sub _lucas_factor {
 
     my $PQ_limit = $LUCAS_PQ_LIMIT;
 
-    my $N = Math::GMPz::Rmpz_init();
-    my $g = Math::GMPz::Rmpz_init();
-    my $t = Math::GMPz::Rmpz_init();
+    state $N = Math::GMPz::Rmpz_init();
+    state $g = Math::GMPz::Rmpz_init();
+    state $t = Math::GMPz::Rmpz_init();
 
     state $U1  = Math::GMPz::Rmpz_init_nobless();
     state $V1  = Math::GMPz::Rmpz_init_nobless();
@@ -30171,12 +30211,9 @@ sub _lucas_factor {
     my $N_dirty = 0;
 
     my @all_factors;
-    my %seen;
 
     my $record_factor = sub {
         my ($f) = @_;
-        my $key = Math::GMPz::Rmpz_get_str($f, 16);
-        return if $seen{$key}++;
         push @all_factors, Math::GMPz::Rmpz_init_set($f);
     };
 
@@ -30283,7 +30320,7 @@ sub _lucas_factor {
     if (@holf_factors > 1) {
         return map {
             my $f = Math::GMPz::Rmpz_init_set_str($_, 10);
-            _is_prob_prime($f) ? $f : __SUB__->($f, $j, $tries);
+            _is_prob_prime($f) ? $f : __SUB__->($f, $j);
         } @holf_factors;
     }
 
