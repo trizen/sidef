@@ -29115,56 +29115,129 @@ sub fibonacci_factor {
     Math::GMPz::Rmpz_cmp_ui($n, 1) > 0
       or return _array();
 
-    $upto =
-      defined($upto)
-      ? do { _any2ui($$upto) // return _array(bless \$n) }
-      : CORE::int(1.4747698 * __ilog__($n, 2));
+    if (defined($upto)) {
+        ref($upto) eq __PACKAGE__ or _valid(\$upto);
+        $upto = _any2ui($$upto) // return _array(bless \$n);
+    }
+    else {
+        $upto = CORE::int(1.4747698 * __ilog__($n, 2));
+    }
+
+    if ($upto < 2 or _is_prob_prime($n)) {
+        return _array(bless \$n);
+    }
+
+    state $N     = Math::GMPz::Rmpz_init();           # blessed for _is_prob_prime
+    state $U0    = Math::GMPz::Rmpz_init_nobless();
+    state $U1    = Math::GMPz::Rmpz_init_nobless();
+    state $Unext = Math::GMPz::Rmpz_init_nobless();
+    state $V     = Math::GMPz::Rmpz_init_nobless();
+    state $cand  = Math::GMPz::Rmpz_init_nobless();
+    state $g1    = Math::GMPz::Rmpz_init_nobless();
+    state $g     = Math::GMPz::Rmpz_init_nobless();
+
+    Math::GMPz::Rmpz_set($N, $n);
 
     my @factors;
-    my $g = Math::GMPz::Rmpz_init();
 
-    my ($P, $Q) = (3, 1);
+    # With $upto >= 2, stripping 2, 3, and 5 keeps N coprime to 30 so that
+    # V_k - 2 and V_k - 3 introduce no factors outside U_j / V_j - 2.
+    my $v2 = Math::GMPz::Rmpz_scan1($N, 0);
 
-    my $U0 = Math::GMPz::Rmpz_init_set_ui(0);
-    my $U1 = Math::GMPz::Rmpz_init_set_ui(1);
+    if ($v2 > 0) {
+        Math::GMPz::Rmpz_div_2exp($N, $N, $v2);
+        my $r = Math::GMPz::Rmpz_init_set_ui(2);
+        push @factors, bless \$r;
+    }
 
-    my $V0 = Math::GMPz::Rmpz_init_set_ui(2);
-    my $V1 = Math::GMPz::Rmpz_init_set_ui($P);
+    for my $p (3, 5) {
+        if (Math::GMPz::Rmpz_divisible_ui_p($N, $p)) {
+            Math::GMPz::Rmpz_set_ui($g, $p);
+            Math::GMPz::Rmpz_remove($N, $N, $g);
+            my $r = Math::GMPz::Rmpz_init_set_ui($p);
+            push @factors, bless \$r;
+        }
+    }
 
-    foreach my $k (2 .. $upto) {
+    if (Math::GMPz::Rmpz_cmp_ui($N, 1) > 0 and !_is_prob_prime($N)) {
 
-        # my ($U, $V) = Math::Prime::Util::GMP::lucas_sequence($n, $P, $Q, $k);
+        # Maintain U0 = U_{k-1} mod N, U1 = U_k mod N for (P, Q) = (3, 1).
+        # N is composite and coprime to 30, so N >= 49.
+        Math::GMPz::Rmpz_set_ui($U0, 1);    # U_1 = F_2
+        Math::GMPz::Rmpz_set_ui($U1, 3);    # U_2 = F_4
 
-        Math::GMPz::Rmpz_set($g, $U1);
-        Math::GMPz::Rmpz_mul_ui($U1, $U1, $P);
-        Math::GMPz::Rmpz_submul_ui($U1, $U0, $Q);
-        Math::GMPz::Rmpz_mod($U1, $U1, $n);
-        Math::GMPz::Rmpz_set($U0, $g);
+        my $half_upto = $upto >> 1;
 
-        Math::GMPz::Rmpz_set($g, $V1);
-        Math::GMPz::Rmpz_mul_ui($V1, $V1, $P);
-        Math::GMPz::Rmpz_submul_ui($V1, $V0, $Q);
-        Math::GMPz::Rmpz_mod($V1, $V1, $n);
-        Math::GMPz::Rmpz_set($V0, $g);
+        foreach my $k (2 .. $upto) {
 
-        foreach my $param ([$U1, 0], [$V1, -$P, -2 * $Q, 0]) {
+            # Unext = U_{k+1} = 3*U_k - U_{k-1} (in [-(N-1), 3N-3])
+            Math::GMPz::Rmpz_mul_ui($Unext, $U1, 3);
+            Math::GMPz::Rmpz_sub($Unext, $Unext, $U0);
 
-            my ($t, @deltas) = @$param;
+            Math::GMPz::Rmpz_gcd($g1, $U1, $N);
 
-            foreach my $delta (@deltas) {
+            my $has_V = 0;
 
-                ($delta >= 0)
-                  ? Math::GMPz::Rmpz_add_ui($g, $t, $delta)
-                  : Math::GMPz::Rmpz_sub_ui($g, $t, -$delta);
+            if (Math::GMPz::Rmpz_cmp_ui($g1, 1) > 0) {
 
-                Math::GMPz::Rmpz_gcd($g, $g, $n);
+                if (Math::GMPz::Rmpz_cmp($g1, $N) < 0) {
+                    my $r = Math::GMPz::Rmpz_init_set($g1);
+                    push @factors, bless \$r;
+                }
+
+                # With gcd(N, 30) == 1, every prime dividing V_k - 2 divides U_k
+                # (V_k - 2 is 5*F_k^2 for even k, L_k^2 for odd k; U_k = F_k*L_k),
+                # so testing against g1 instead of N preserves all splits.
+                Math::GMPz::Rmpz_sub($V, $Unext, $U0);    # V_k = U_{k+1} - U_{k-1}
+                $has_V = 1;
+                Math::GMPz::Rmpz_sub_ui($cand, $V, 2);
+                Math::GMPz::Rmpz_gcd($g, $cand, $g1);
 
                 if (    Math::GMPz::Rmpz_cmp_ui($g, 1) > 0
-                    and Math::GMPz::Rmpz_cmp($g, $n) < 0) {
+                    and Math::GMPz::Rmpz_cmp($g, $g1) < 0) {
                     my $r = Math::GMPz::Rmpz_init_set($g);
                     push @factors, bless \$r;
                 }
             }
+
+            # For k <= upto / 2, V_k = L_{2k} is covered by U_{2k} and V_{2k} - 2.
+            if ($k > $half_upto) {
+                Math::GMPz::Rmpz_sub($V, $Unext, $U0) unless $has_V;
+                Math::GMPz::Rmpz_gcd($g, $V, $N);
+
+                if (    Math::GMPz::Rmpz_cmp_ui($g, 1) > 0
+                    and Math::GMPz::Rmpz_cmp($g, $N) < 0) {
+                    my $r = Math::GMPz::Rmpz_init_set($g);
+                    push @factors, bless \$r;
+                }
+
+                # V_k - 3 is already covered by V_{k-1} - 2 and V_{k+1} - 2
+                # for k < upto; only k == upto needs it.
+                if ($k == $upto) {
+                    Math::GMPz::Rmpz_sub_ui($cand, $V, 3);
+                    Math::GMPz::Rmpz_gcd($g, $cand, $N);
+
+                    if (    Math::GMPz::Rmpz_cmp_ui($g, 1) > 0
+                        and Math::GMPz::Rmpz_cmp($g, $N) < 0) {
+                        my $r = Math::GMPz::Rmpz_init_set($g);
+                        push @factors, bless \$r;
+                    }
+                    last;
+                }
+            }
+
+            # Reduce Unext into [0, N-1] with at most 1 add or 2 subs.
+            if (Math::GMPz::Rmpz_sgn($Unext) < 0) {
+                Math::GMPz::Rmpz_add($Unext, $Unext, $N);
+            }
+            else {
+                while (Math::GMPz::Rmpz_cmp($Unext, $N) >= 0) {
+                    Math::GMPz::Rmpz_sub($Unext, $Unext, $N);
+                }
+            }
+
+            Math::GMPz::Rmpz_swap($U0, $U1);
+            Math::GMPz::Rmpz_swap($U1, $Unext);
         }
     }
 
