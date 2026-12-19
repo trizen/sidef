@@ -31037,55 +31037,99 @@ sub mbe_factor {
     Math::GMPz::Rmpz_cmp_ui($n, 1) > 0
       or return _array();
 
-    $reps = defined($reps) ? do { ref($reps) eq __PACKAGE__ or _valid(\$reps); _any2ui($$reps) || return _array([_set_int($n)]) } : 10;
+    if (defined($reps)) {
+        ref($reps) eq __PACKAGE__ or _valid(\$reps);
+        $reps = _any2ui($$reps) || return _array([_set_int($n)]);
+    }
+    else {
+        $reps = 10;
+    }
 
-    state $t = Math::GMPz::Rmpz_init_nobless();
-    state $g = Math::GMPz::Rmpz_init_nobless();
+    if (Math::GMPz::Rmpz_even_p($n)) {
+        return _array([_set_int($n)]) if Math::GMPz::Rmpz_cmp_ui($n, 2) == 0;
+        my $x = Math::GMPz::Rmpz_init_set_ui(2);
+        my $y = Math::GMPz::Rmpz_init();
+        Math::GMPz::Rmpz_div_2exp($y, $n, 1);
+        return _array([bless(\$x), bless(\$y)]);
+    }
 
-    state $A = Math::GMPz::Rmpz_init_nobless();
-    state $B = Math::GMPz::Rmpz_init_nobless();
-    state $C = Math::GMPz::Rmpz_init_nobless();
+    if (_is_prob_prime($n)) {
+        return _array([_set_int($n)]);
+    }
 
-    my $n_str = Math::GMPz::Rmpz_get_str($n, 10);
+    state $t   = Math::GMPz::Rmpz_init_nobless();
+    state $g   = Math::GMPz::Rmpz_init_nobless();
+    state $A   = Math::GMPz::Rmpz_init_nobless();
+    state $C   = Math::GMPz::Rmpz_init_nobless();
+    state $nm1 = Math::GMPz::Rmpz_init_nobless();
+
+    my $split_return = sub {
+        my $x = Math::GMPz::Rmpz_init();
+        my $y = Math::GMPz::Rmpz_init_set($g);
+        Math::GMPz::Rmpz_divexact($x, $n, $g);
+        return
+          _array(
+                 Math::GMPz::Rmpz_cmp($x, $y) < 0
+                 ? [bless(\$x), bless(\$y)]
+                 : [bless(\$y), bless(\$x)]
+                );
+    };
+
+    # $n is odd composite >= 9, so n - 3 >= 6 and t is uniform in [2, n - 2].
+    Math::GMPz::Rmpz_sub_ui($nm1, $n,   1);
+    Math::GMPz::Rmpz_sub_ui($g,   $nm1, 2);
+    my $nm3_str = Math::GMPz::Rmpz_get_str($g, 10);
 
     foreach my $k (1 .. $reps) {
 
-        # Deterministic version
-        #Math::GMPz::Rmpz_div_ui($t, $n, $k + 1);
+        # Randomized base t in [2, n - 2] (skips dead values 0, 1, and n - 1).
+        Math::GMPz::Rmpz_set_str($t, Math::Prime::Util::GMP::urandomm($nm3_str), 10);
+        Math::GMPz::Rmpz_add_ui($t, $t, 2);
 
-        # Randomized version
-        Math::GMPz::Rmpz_set_str($t, Math::Prime::Util::GMP::urandomm($n_str), 10);
+        # Guarantee gcd(t, n) == 1 (so 1 <= A, C <= n - 1 throughout the loop).
+        Math::GMPz::Rmpz_gcd($g, $t, $n);
+        return $split_return->() if Math::GMPz::Rmpz_cmp_ui($g, 1) > 0;
+
+        # Since 2 <= t <= n - 2, any gcd(t - 1, n) > 1 is strictly less than n.
+        Math::GMPz::Rmpz_sub_ui($g, $t, 1);
+        Math::GMPz::Rmpz_gcd($g, $g, $n);
+        return $split_return->() if Math::GMPz::Rmpz_cmp_ui($g, 1) > 0;
+
+        my $last_bit  = Math::GMPz::Rmpz_sizeinbase($t, 2) - 1;
+        my $first_bit = Math::GMPz::Rmpz_scan1($t, 0);
 
         Math::GMPz::Rmpz_set($A, $t);
-        Math::GMPz::Rmpz_set($B, $t);
-        Math::GMPz::Rmpz_set_ui($C, 1);
 
-        foreach my $i (0 .. Math::GMPz::Rmpz_sizeinbase($B, 2) - 1) {
+        for my $i (0 .. $last_bit) {
 
-            if (Math::GMPz::Rmpz_tstbit($B, $i)) {
+            my $updated_C = 0;
 
+            if ($i == $first_bit) {
+                Math::GMPz::Rmpz_set($C, $A);
+                $updated_C = ($i > 0);
+            }
+            elsif ($i > $first_bit and Math::GMPz::Rmpz_tstbit($t, $i)) {
                 Math::GMPz::Rmpz_powm($C, $A, $C, $n);
-                Math::GMPz::Rmpz_sub_ui($g, $C, 1);
-                Math::GMPz::Rmpz_gcd($g, $g, $n);
-
-                if (Math::GMPz::Rmpz_cmp_ui($g, 1) > 0) {
-
-                    if (Math::GMPz::Rmpz_cmp($g, $n) == 0) {
-                        return _array([_set_int($n)]);
-                    }
-
-                    my $x = Math::GMPz::Rmpz_init();
-                    my $y = Math::GMPz::Rmpz_init();
-
-                    Math::GMPz::Rmpz_set($y, $g);
-                    Math::GMPz::Rmpz_divexact($x, $n, $g);
-
-                    my @f = map { bless \$_ } sort { Math::GMPz::Rmpz_cmp($a, $b) } ($x, $y);
-                    return _array(\@f);
-                }
+                $updated_C = 1;
             }
 
+            if (    $updated_C
+                and Math::GMPz::Rmpz_cmp_ui($C, 1) > 0
+                and Math::GMPz::Rmpz_cmp($C, $nm1) < 0) {
+                Math::GMPz::Rmpz_sub_ui($g, $C, 1);
+                Math::GMPz::Rmpz_gcd($g, $g, $n);
+                return $split_return->() if Math::GMPz::Rmpz_cmp_ui($g, 1) > 0;
+            }
+
+            last if $i == $last_bit;
+
             Math::GMPz::Rmpz_powm($A, $A, $A, $n);
+
+            # For odd n, A == 1 or A == n - 1 locks all future A_j to 1
+            # (since n - 1 is even, (n - 1)^(n - 1) == 1 mod n).
+            last
+              if Math::GMPz::Rmpz_cmp_ui($A, 1) == 0
+              or Math::GMPz::Rmpz_cmp($A, $nm1) == 0;
         }
     }
 
