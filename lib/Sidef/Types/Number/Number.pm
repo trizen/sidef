@@ -30493,70 +30493,238 @@ sub phi_finder_factor {
     my ($n, $k) = @_;
 
     # Phi-finder algorithm for semiprimes, due to Kyle Kloster (2010)
-
     $n = _any2mpz($$n) // return _array();
-    $k = defined($k) ? do { ref($k) eq __PACKAGE__ or _valid(\$k); _any2ui($$k) || return _array(bless \$n) } : 1e4;
-
     Math::GMPz::Rmpz_cmp_ui($n, 1) > 0
       or return _array();
 
+    $k = defined($k)
+      ? do { ref($k) eq __PACKAGE__ or _valid(\$k); _any2ui($$k) || return _array(bless \$n) }
+      : 10_000;
+
+    if (Math::GMPz::Rmpz_even_p($n)) {
+        return _array(bless \$n) if (Math::GMPz::Rmpz_cmp_ui($n, 2) == 0);
+        my $two  = Math::GMPz::Rmpz_init_set_ui(2);
+        my $half = Math::GMPz::Rmpz_init();
+        Math::GMPz::Rmpz_tdiv_q_2exp($half, $n, 1);
+        return _array([bless(\$two), bless(\$half)]);
+    }
+
+    # Odd integers in [3, 7] are all prime
+    return _array(bless \$n) if (Math::GMPz::Rmpz_cmp_ui($n, 9) < 0);
+
+    my $s = Math::GMPz::Rmpz_init();
+    my $r = Math::GMPz::Rmpz_init();
+    Math::GMPz::Rmpz_sqrtrem($s, $r, $n);
+
+    # Exact square: n = s^2 (return two distinct GMPz objects)
+    if (Math::GMPz::Rmpz_sgn($r) == 0) {
+        my $s2 = Math::GMPz::Rmpz_init_set($s);
+        return _array([bless(\$s), bless(\$s2)]);
+    }
+
+    # Given candidate Delta = E - phi(n) = p + q - 2*s (even for odd semiprimes),
+    # let d = Delta / 2 and x = (p + q) / 2 = s + d.
+    # Then x^2 - n = (s + d)^2 - (s^2 + r) = d*(2*s + d) - r,
+    # and the larger factor is x + sqrt(x^2 - n).
+    my $try_delta = sub {
+        my ($delta) = @_;
+        Math::GMPz::Rmpz_odd_p($delta) and return;
+
+        my $d = Math::GMPz::Rmpz_init();
+        Math::GMPz::Rmpz_tdiv_q_2exp($d, $delta, 1);
+
+        my $x = Math::GMPz::Rmpz_init();
+        Math::GMPz::Rmpz_add($x, $s, $d);
+
+        my $disc = Math::GMPz::Rmpz_init();
+        Math::GMPz::Rmpz_add($disc, $x, $s);
+        Math::GMPz::Rmpz_mul($disc, $disc, $d);
+        Math::GMPz::Rmpz_sub($disc, $disc, $r);
+        Math::GMPz::Rmpz_abs($disc, $disc);
+        Math::GMPz::Rmpz_sqrt($disc, $disc);
+        Math::GMPz::Rmpz_add($disc, $disc, $x);
+        Math::GMPz::Rmpz_gcd($disc, $disc, $n);
+
+        if (Math::GMPz::Rmpz_cmp_ui($disc, 1) > 0 and Math::GMPz::Rmpz_cmp($n, $disc) > 0) {
+            Math::GMPz::Rmpz_divexact($x, $n, $disc);
+            return (Math::GMPz::Rmpz_cmp($disc, $x) > 0)
+              ? [bless(\$x), bless(\$disc)]
+              : [bless(\$disc), bless(\$x)];
+        }
+        return;
+    };
+
+    # E = n - 2*s + 1 (initial upper estimate of phi(n))
     my $E = Math::GMPz::Rmpz_init();
-    Math::GMPz::Rmpz_sqrt($E, $n);
-    Math::GMPz::Rmpz_mul_2exp($E, $E, 1);
+    Math::GMPz::Rmpz_mul_2exp($E, $s, 1);
     Math::GMPz::Rmpz_sub($E, $n, $E);
     Math::GMPz::Rmpz_add_ui($E, $E, 1);
 
+    # For odd n >= 9, 2^L < n < 2^(L+1), so every 2^t with 0 <= t <= L
+    # stays strictly below n without wrapping mod n.
+    my $S = Math::GMPz::Rmpz_sizeinbase($n, 2);
+    my $L = $S - 1;
+
+    # Pre-shift by L bits: E0 = 2^(L - E) mod n covers Delta in [0, L] at i = 0,
+    # and step S = L + 1 tiles [i*S, i*S + L] with no gaps or overlaps.
+    # Since n is odd, gcd(2, n) = 1 so 2^(-1) mod n is guaranteed to exist.
+    my $exp = Math::GMPz::Rmpz_init();
+    Math::GMPz::Rmpz_sub_ui($exp, $E, $L);
+    Math::GMPz::Rmpz_neg($exp, $exp);
+
     my $E0 = Math::GMPz::Rmpz_init_set_ui(2);
-    while (Math::GMPz::Rmpz_divisible_p($n, $E0)) {
-        Math::GMPz::Rmpz_nextprime($E0, $E0);
-    }
-    Math::GMPz::Rmpz_powm($E0, $E0, -$E, $n);
+    Math::GMPz::Rmpz_powm($E0, $E0, $exp, $n);
 
+    # Phase 1: fast linear shift loop (zero table overhead for close primes)
+    my $i_limit = ($k < 128) ? $k : 128;
     my $i = 0;
-    my $L = Math::GMPz::Rmpz_sizeinbase($n, 2) - 1;
 
-    # Repeat until E0 is a power of 2
-    while (Math::GMPz::Rmpz_popcount($E0) != 1) {
-        Math::GMPz::Rmpz_mul_2exp($E0, $E0, $L);
+    while (1) {
+        if (Math::GMPz::Rmpz_popcount($E0) == 1) {
+            my $t = Math::GMPz::Rmpz_scan1($E0, 0);
+            my $delta = Math::GMPz::Rmpz_init_set_ui($i);
+            Math::GMPz::Rmpz_mul_ui($delta, $delta, $S);
+            Math::GMPz::Rmpz_add_ui($delta, $delta, $L - $t);
+            if (my $factors = $try_delta->($delta)) {
+                return _array($factors);
+            }
+        }
+
+        last if ($i >= $i_limit);
+        ++$i;
+        Math::GMPz::Rmpz_mul_2exp($E0, $E0, $S);
         Math::GMPz::Rmpz_mod($E0, $E0, $n);
-        return _array(bless \$n) if (++$i > $k);
     }
 
-    my $t = 0;
-    my $u = Math::GMPz::Rmpz_init();
+    return _array(bless \$n) if ($i >= $k);
 
-    foreach my $j (0 .. $L) {
-        Math::GMPz::Rmpz_set_ui($u, 2);
-        Math::GMPz::Rmpz_powm_ui($u, $u, $j, $n);
-        if (Math::GMPz::Rmpz_cmp($u, $E0) == 0) {
-            $t = $j;
-            last;
+    # Phase 2: Baby-Step Giant-Step for Delta in [d_cur + 1, k*S + L].
+    # For odd semiprimes n = p*q: 4 | phi(n) always, and 8 | phi(n) when
+    # n == 3 (mod 4), so Delta = E - phi(n) == E (mod step).
+    # For odd perfect powers, fall back to step = 2 (2 | phi(n) always).
+    my $step_log2 = Math::GMPz::Rmpz_perfect_power_p($n)
+      ? 1
+      : (Math::GMPz::Rmpz_tstbit($n, 1) ? 3 : 2);
+    my $step = 1 << $step_log2;    # 2, 4, or 8
+
+    my $d_cur = Math::GMPz::Rmpz_init_set_ui($i);
+    Math::GMPz::Rmpz_mul_ui($d_cur, $d_cur, $S);
+    Math::GMPz::Rmpz_add_ui($d_cur, $d_cur, $L);
+
+    my $max_delta = Math::GMPz::Rmpz_init_set_ui($k);
+    Math::GMPz::Rmpz_mul_ui($max_delta, $max_delta, $S);
+    Math::GMPz::Rmpz_add_ui($max_delta, $max_delta, $L);
+
+    my $mask    = $step - 1;
+    my $e_mod   = Math::GMPz::Rmpz_get_ui($E) & $mask;
+    my $cur_mod = (Math::GMPz::Rmpz_get_ui($d_cur) + 1) & $mask;
+    my $pad     = ($e_mod - $cur_mod + $step) & $mask;
+
+    my $d_start = Math::GMPz::Rmpz_init();
+    Math::GMPz::Rmpz_add_ui($d_start, $d_cur, $pad + 1);
+
+    Math::GMPz::Rmpz_cmp($max_delta, $d_start) >= 0
+      or return _array(bless \$n);
+
+    # Advance E0 to w = 2^(d_start - Delta) mod n
+    Math::GMPz::Rmpz_mul_2exp($E0, $E0, $pad + 1);
+    Math::GMPz::Rmpz_mod($E0, $E0, $n);
+
+    # M = floor((max_delta - d_start) / step)
+    my $M = Math::GMPz::Rmpz_init();
+    Math::GMPz::Rmpz_sub($M, $max_delta, $d_start);
+    Math::GMPz::Rmpz_tdiv_q_2exp($M, $M, $step_log2);
+
+    # Baby-step size B = clamp(isqrt(M) + 1, 1, min(M + 1, 2^20))
+    my $tmp = $exp;    # reuse allocated mpz_t
+    Math::GMPz::Rmpz_sqrt($tmp, $M);
+    my $B = (Math::GMPz::Rmpz_cmp_ui($tmp, (1 << 20) - 1) >= 0)
+      ? (1 << 20)
+      : (Math::GMPz::Rmpz_get_ui($tmp) + 1);
+
+    if (Math::GMPz::Rmpz_cmp_ui($M, $B) < 0) {
+        $B = Math::GMPz::Rmpz_get_ui($M) + 1;
+    }
+
+    # Baby steps: u_j = w * (2^step)^j mod n, keyed by low bits
+    my %baby;
+    my $u = Math::GMPz::Rmpz_init_set($E0);
+
+    for my $j (0 .. $B - 1) {
+        if (Math::GMPz::Rmpz_cmp_ui($u, 1) == 0) {
+            my $delta = Math::GMPz::Rmpz_init();
+            Math::GMPz::Rmpz_add_ui($delta, $d_start, $step * $j);
+            if (my $factors = $try_delta->($delta)) {
+                return _array($factors);
+            }
+        }
+
+        my $key = Math::GMPz::Rmpz_get_ui($u);
+        if (exists $baby{$key}) {
+            if (ref $baby{$key}) {
+                push @{$baby{$key}}, $j;
+            }
+            else {
+                $baby{$key} = [$baby{$key}, $j];
+            }
+        }
+        else {
+            $baby{$key} = $j;
+        }
+
+        if ($j < $B - 1) {
+            Math::GMPz::Rmpz_mul_2exp($u, $u, $step);
+            Math::GMPz::Rmpz_mod($u, $u, $n);
         }
     }
 
-    my $phi = Math::GMPz::Rmpz_init_set_ui($i * $L);
-    Math::GMPz::Rmpz_sub($phi, $phi, $E);
-    Math::GMPz::Rmpz_sub_ui($phi, $phi, $t);
-    Math::GMPz::Rmpz_abs($phi, $phi);
+    # Giant steps: g_q = (2^(-step * B))^q mod n
+    my $Q = Math::GMPz::Rmpz_init();
+    Math::GMPz::Rmpz_set_ui($u, $B);
+    Math::GMPz::Rmpz_fdiv_q($Q, $M, $u);
 
-    my $q = Math::GMPz::Rmpz_init();
-    Math::GMPz::Rmpz_sub($q, $n, $phi);
-    Math::GMPz::Rmpz_add_ui($q, $q, 1);
-    Math::GMPz::Rmpz_mul($E, $q, $q);
-    Math::GMPz::Rmpz_submul_ui($E, $n, 4);
-    Math::GMPz::Rmpz_abs($E, $E);
-    Math::GMPz::Rmpz_sqrt($E, $E);
-    Math::GMPz::Rmpz_add($E, $E, $q);
-    Math::GMPz::Rmpz_div_2exp($E, $E, 1);
-    Math::GMPz::Rmpz_gcd($E, $E, $n);
+    Math::GMPz::Rmpz_cmp_ui($Q, 1) >= 0
+      or return _array(bless \$n);
 
-    if (Math::GMPz::Rmpz_cmp_ui($E, 1) > 0 and Math::GMPz::Rmpz_cmp($n, $E) > 0) {
-        Math::GMPz::Rmpz_divexact($q, $n, $E);
-        my @factors = map { bless \$_ } sort { Math::GMPz::Rmpz_cmp($a, $b) } ($E, $q);
-        return _array(\@factors);
+    # 2^(-1) mod n = (n >> 1) + 1 (exact for odd n)
+    my $inv_step = $u;    # reuse allocated mpz_t
+    Math::GMPz::Rmpz_tdiv_q_2exp($inv_step, $n, 1);
+    Math::GMPz::Rmpz_add_ui($inv_step, $inv_step, 1);
+    Math::GMPz::Rmpz_powm_ui($inv_step, $inv_step, $step * $B, $n);
+
+    my $g     = Math::GMPz::Rmpz_init_set($inv_step);
+    my $base  = Math::GMPz::Rmpz_init_set_ui(1 << $step);
+    my $delta = $d_cur;    # reuse allocated mpz_t
+    my $q_mpz = Math::GMPz::Rmpz_init_set_ui(1);
+
+    while (1) {
+        my $key = Math::GMPz::Rmpz_get_ui($g);
+        if (exists $baby{$key}) {
+            my $val = $baby{$key};
+            for my $j (ref($val) ? @$val : $val) {
+                Math::GMPz::Rmpz_powm_ui($tmp, $base, $j, $n);
+                Math::GMPz::Rmpz_mul($tmp, $tmp, $E0);
+                Math::GMPz::Rmpz_mod($tmp, $tmp, $n);
+                if (Math::GMPz::Rmpz_cmp($tmp, $g) == 0) {
+                    Math::GMPz::Rmpz_mul_ui($delta, $q_mpz, $B);
+                    Math::GMPz::Rmpz_add_ui($delta, $delta, $j);
+                    Math::GMPz::Rmpz_mul_2exp($delta, $delta, $step_log2);
+                    Math::GMPz::Rmpz_add($delta, $delta, $d_start);
+                    if (my $factors = $try_delta->($delta)) {
+                        return _array($factors);
+                    }
+                }
+            }
+        }
+
+        last if (Math::GMPz::Rmpz_cmp($q_mpz, $Q) >= 0);
+        last if (Math::GMPz::Rmpz_cmp_ui($g, 1) == 0);
+        Math::GMPz::Rmpz_mul($g, $g, $inv_step);
+        Math::GMPz::Rmpz_mod($g, $g, $n);
+        Math::GMPz::Rmpz_add_ui($q_mpz, $q_mpz, 1);
     }
 
-    _array(bless \$n);
+    return _array(bless \$n);
 }
 
 sub _extract_divisors {
