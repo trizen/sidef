@@ -30772,54 +30772,166 @@ sub flt_factor {
     Math::GMPz::Rmpz_cmp_ui($n, 1) > 0
       or return _array();
 
-    $base = defined($base) ? do { ref($base) eq __PACKAGE__ or _valid(\$base); _any2ui($$base) // 2 }                        : 2;
-    $reps = defined($reps) ? do { ref($reps) eq __PACKAGE__ or _valid(\$reps); _any2ui($$reps) || return _array(bless \$n) } : 1e4;
+    if (defined($base)) {
+        ref($base) eq __PACKAGE__ or _valid(\$base);
+        $base = _any2ui($$base) // 2;
+    }
+    else {
+        $base = 2;
+    }
 
-    state $z = Math::GMPz::Rmpz_init_nobless();
-    state $t = Math::GMPz::Rmpz_init_nobless();
-    state $g = Math::GMPz::Rmpz_init_nobless();
+    if (defined($reps)) {
+        ref($reps) eq __PACKAGE__ or _valid(\$reps);
+        $reps = _any2ui($$reps) || return _array([bless \$n]);
+    }
+    else {
+        $reps = 1e4;
+    }
 
+    # Reduce base modulo n when base >= n (implies n fits in ulong).
+    if (Math::GMPz::Rmpz_cmp_ui($n, $base) <= 0) {
+        $base %= Math::GMPz::Rmpz_get_ui($n);
+    }
+
+    if ($base < 2) {
+        return _array([bless \$n]);
+    }
+
+    state $z       = Math::GMPz::Rmpz_init_nobless();
+    state $t       = Math::GMPz::Rmpz_init_nobless();
+    state $g       = Math::GMPz::Rmpz_init_nobless();
+    state $d       = Math::GMPz::Rmpz_init_nobless();
+    state $acc     = Math::GMPz::Rmpz_init_nobless();
+    state $saved_t = Math::GMPz::Rmpz_init_nobless();
+    state $mul_z   = Math::GMPz::Rmpz_init_nobless();
+
+    my $split_return = sub {
+        my $x = Math::GMPz::Rmpz_init();
+        my $y = Math::GMPz::Rmpz_init_set($g);
+        Math::GMPz::Rmpz_divexact($x, $n, $g);
+        return
+          _array(
+                 Math::GMPz::Rmpz_cmp($x, $y) < 0
+                 ? [bless(\$x), bless(\$y)]
+                 : [bless(\$y), bless(\$x)]
+                );
+    };
+
+    # Because 2 <= base < n, any gcd(base, n) > 1 is strictly less than n.
+    my $g_ui = Math::GMPz::Rmpz_gcd_ui($g, $n, $base);
+    return $split_return->() if $g_ui > 1;
+
+    # Compute z = base^(n - 1) mod n; since gcd(base, n) == 1,
+    # gcd(z - base^(2j), n) == gcd(base^n - base^(2j + 1), n).
+    Math::GMPz::Rmpz_sub_ui($t, $n, 1);
     Math::GMPz::Rmpz_set_ui($z, $base);
-    Math::GMPz::Rmpz_set_ui($t, $base);
+    Math::GMPz::Rmpz_powm($z, $z, $t, $n);
 
-    Math::GMPz::Rmpz_powm($z, $z, $n, $n);
-
-    # Cannot factor Fermat pseudoprimes
-    if (Math::GMPz::Rmpz_cmp_ui($z, $base) == 0) {
+    # Cannot factor primes or base-b Fermat pseudoprimes.
+    if (Math::GMPz::Rmpz_cmp_ui($z, 1) == 0) {
         return _array([bless \$n]);
     }
 
-    my $multiplier = $base * $base;
+    # Check j = 0: gcd(base^(n - 1) - 1, n).
+    # Catches even n (odd base), prime powers (non-Wieferich), and factors with
+    # ord_p(base) | (n - 1). Since gcd(base, n) == 1 and z != 1, 1 <= z - 1 <= n - 2.
+    Math::GMPz::Rmpz_sub_ui($g, $z, 1);
+    Math::GMPz::Rmpz_gcd($g, $g, $n);
+    return $split_return->() if Math::GMPz::Rmpz_cmp_ui($g, 1) > 0;
 
-    if ($multiplier > ULONG_MAX) {
-        return _array([bless \$n]);
+    # Compute multiplier = base^2 in GMP to avoid float overflow and support base^2 > ULONG_MAX.
+    Math::GMPz::Rmpz_set_ui($mul_z, $base);
+    Math::GMPz::Rmpz_mul_ui($mul_z, $mul_z, $base);
+
+    my $mul_shift = 0;
+    my $mul_ui    = 0;
+    my $mod_every = 1;
+
+    if (Math::GMPz::Rmpz_popcount($mul_z) == 1) {
+        $mul_shift = Math::GMPz::Rmpz_scan1($mul_z, 0);
+        $mod_every = CORE::int(64 / $mul_shift) || 1;
+    }
+    elsif (Math::GMPz::Rmpz_fits_ulong_p($mul_z)) {
+        $mul_ui = Math::GMPz::Rmpz_get_ui($mul_z);
+        my $bits = Math::GMPz::Rmpz_sizeinbase($mul_z, 2);
+        $mod_every = CORE::int(64 / $bits) || 1;
+    }
+    else {
+        Math::GMPz::Rmpz_mod($mul_z, $mul_z, $n);
     }
 
-    foreach my $j (1 .. $reps) {
+    Math::GMPz::Rmpz_set_ui($t, 1);
 
-        Math::GMPz::Rmpz_mul_ui($t, $t, $multiplier);
-        Math::GMPz::Rmpz_mod($t, $t, $n) if ($j % 10 == 0);
-        Math::GMPz::Rmpz_sub($g, $z, $t);
-        Math::GMPz::Rmpz_gcd($g, $g, $n);
+    my $batch   = 32;
+    my $mod_cnt = $mod_every;
 
-        if (Math::GMPz::Rmpz_cmp_ui($g, 1) > 0) {
+    for (my $j_start = 1 ; $j_start <= $reps ; $j_start += $batch) {
+        my $j_end = $j_start + $batch - 1;
+        $j_end = $reps if $j_end > $reps;
 
-            if (Math::GMPz::Rmpz_cmp($g, $n) == 0) {
-                return _array([bless \$n]);
+        Math::GMPz::Rmpz_set($saved_t, $t);
+        Math::GMPz::Rmpz_set_ui($acc, 1);
+        my $saved_mod_cnt = $mod_cnt;
+
+        for my $j ($j_start .. $j_end) {
+
+            if ($mul_shift) {
+                Math::GMPz::Rmpz_mul_2exp($t, $t, $mul_shift);
+            }
+            elsif ($mul_ui) {
+                Math::GMPz::Rmpz_mul_ui($t, $t, $mul_ui);
+            }
+            else {
+                Math::GMPz::Rmpz_mul($t, $t, $mul_z);
             }
 
-            my $x = Math::GMPz::Rmpz_init();
-            my $y = Math::GMPz::Rmpz_init();
+            if (--$mod_cnt == 0) {
+                Math::GMPz::Rmpz_mod($t, $t, $n)
+                  if Math::GMPz::Rmpz_cmp($t, $n) >= 0;
+                $mod_cnt = $mod_every;
+            }
 
-            Math::GMPz::Rmpz_set($y, $g);
-            Math::GMPz::Rmpz_divexact($x, $n, $g);
+            Math::GMPz::Rmpz_sub($d, $z, $t);
+            Math::GMPz::Rmpz_mul($acc, $acc, $d);
+            Math::GMPz::Rmpz_mod($acc, $acc, $n);
+        }
 
-            my @f = map { bless \$_ } sort { Math::GMPz::Rmpz_cmp($a, $b) } ($x, $y);
-            return _array(\@f);
+        Math::GMPz::Rmpz_gcd($g, $acc, $n);
+        next if Math::GMPz::Rmpz_cmp_ui($g, 1) <= 0;
+
+        # Batch hit (including gcd == n): replay step-by-step from saved_t.
+        Math::GMPz::Rmpz_swap($t, $saved_t);
+        $mod_cnt = $saved_mod_cnt;
+
+        for my $j ($j_start .. $j_end) {
+
+            if ($mul_shift) {
+                Math::GMPz::Rmpz_mul_2exp($t, $t, $mul_shift);
+            }
+            elsif ($mul_ui) {
+                Math::GMPz::Rmpz_mul_ui($t, $t, $mul_ui);
+            }
+            else {
+                Math::GMPz::Rmpz_mul($t, $t, $mul_z);
+            }
+
+            if (--$mod_cnt == 0) {
+                Math::GMPz::Rmpz_mod($t, $t, $n)
+                  if Math::GMPz::Rmpz_cmp($t, $n) >= 0;
+                $mod_cnt = $mod_every;
+            }
+
+            Math::GMPz::Rmpz_sub($g, $z, $t);
+            Math::GMPz::Rmpz_gcd($g, $g, $n);
+
+            if (    Math::GMPz::Rmpz_cmp_ui($g, 1) > 0
+                and Math::GMPz::Rmpz_cmp($g, $n) < 0) {
+                return $split_return->();
+            }
         }
     }
 
-    _array([bless(\$n)]);
+    _array([bless \$n]);
 }
 
 sub pell_factor {
