@@ -18465,104 +18465,437 @@ sub cyclotomicmod {
 sub cyclotomic_factor {
     my ($n, @bases) = @_;
 
-    # ── Input validation and normalisation ─────────────────────────────────────
+    # Input validation and normalisation
     $n = _any2mpz($$n) // return _array();
     Math::GMPz::Rmpz_cmp_ui($n, 1) > 0 or return _array();
 
-    if (@bases) {
+    if (_is_prob_prime($n)) {
+        my $copy = Math::GMPz::Rmpz_init_set($n);
+        return _array([bless \$copy]);
+    }
+
+    my $custom_bases = @bases ? 1 : 0;
+
+    if ($custom_bases) {
         _valid(\(@bases));
-        @bases = grep { defined } map { _any2mpz($$_) } @bases;
+        my %seen;
+        @bases = grep { defined && Math::GMPz::Rmpz_cmp_ui($_, 1) > 0 && !$seen{Math::GMPz::Rmpz_get_str($_, 36)}++ } map { _any2mpz($$_) } @bases;
+        @bases or do {
+            my $copy = Math::GMPz::Rmpz_init_set($n);
+            return _array([bless \$copy]);
+        };
     }
-    else {
-        @bases = map { _any2mpz($_) } (2 .. __ilog__($n, 2));
-    }
 
-    $n = Math::GMPz::Rmpz_init_set($n);    # take a mutable copy
+    $n = Math::GMPz::Rmpz_init_set($n);    # mutable copy
 
-    # ── Squarefree-divisor cache ────────────────────────────────────────────────
-    #
-    # The Möbius product formula for the cyclotomic polynomial is:
-    #
-    #   Φ_k(x) = ∏_{d | k}  (x^(k/d) − 1)^{μ(d)}
-    # ───────────────────────────────────────────────────────────────────────────
-    my %sd_cache;
-    my $squarefree_divisors_of = sub {
-        my ($k) = @_;
-        return $sd_cache{$k} if exists $sd_cache{$k};
+    # Reusable GMP scratch registers
+    my $t     = Math::GMPz::Rmpz_init();
+    my $pow   = Math::GMPz::Rmpz_init();
+    my $prod  = Math::GMPz::Rmpz_init();
+    my $g     = Math::GMPz::Rmpz_init();
+    my $x_mod = Math::GMPz::Rmpz_init();
+    my $x_mpz = Math::GMPz::Rmpz_init();
+    my $tmp   = Math::GMPz::Rmpz_init();
 
-        my @sd;
-        for my $pp (_factor_exp($k)) {
-            my $p = $pp->[0];
-            push @sd, map { [$_->[0] * $p, $_->[1] + 1] } @sd;
-            push @sd, [$p, 1];
+    # Separate scratch set for $split_by_base so it never aliases caller regs
+    my $sx_mod = Math::GMPz::Rmpz_init();
+    my $spow   = Math::GMPz::Rmpz_init();
+    my $st     = Math::GMPz::Rmpz_init();
+    my $sg     = Math::GMPz::Rmpz_init();
+
+    my @factors;
+    my $BATCH = 128;
+
+    # Coprime factor insertion (splits $fac if it still shares a factor with $rem)
+    my $push_extracted = sub {
+        my ($fac, $exp, $rem) = @_;
+
+        Math::GMPz::Rmpz_gcd($tmp, $fac, $rem);
+        if (Math::GMPz::Rmpz_cmp_ui($tmp, 1) == 0) {
+            push @factors, ($fac) x $exp;
+            return;
         }
-        push @sd, [1, 0];    # trivial divisor d=1, ω(1)=0
-        $sd_cache{$k} = \@sd;
+
+        my @work = ([$fac, $exp]);
+        while (@work) {
+            my ($c, $e) = @{pop @work};
+            Math::GMPz::Rmpz_gcd($tmp, $c, $rem);
+
+            if (Math::GMPz::Rmpz_cmp_ui($tmp, 1) == 0) {
+                push @factors, ($c) x $e;
+                next;
+            }
+
+            my $d = Math::GMPz::Rmpz_init_set($tmp);
+            if (Math::GMPz::Rmpz_cmp($d, $c) == 0) {
+                my $er = Math::GMPz::Rmpz_remove($rem, $rem, $d);
+                push @factors, ($d) x ($e + $er);
+                next;
+            }
+
+            my $ec = Math::GMPz::Rmpz_remove($c,   $c,   $d);
+            my $er = Math::GMPz::Rmpz_remove($rem, $rem, $d);
+            push @work, [$d, $e * $ec + $er];
+            push @work, [$c, $e] if Math::GMPz::Rmpz_cmp_ui($c, 1) > 0;
+        }
     };
 
-    my $t    = Math::GMPz::Rmpz_init();    # holds x^(k/d) − 1 (mod m)
-    my $tsav = Math::GMPz::Rmpz_init();    # saves $t before a potentially failing invert
-    my $prod = Math::GMPz::Rmpz_init();    # Möbius product accumulator
-    my $g    = Math::GMPz::Rmpz_init();    # GCD / factor scratch
+    # Strip all prime factors p <= $bound from $m (returns list of [$p_mpz, $exp])
+    my $strip_small_primes = sub {
+        my ($m, $bound) = @_;
+        my @out;
+        return @out if $bound < 2;
 
-    # ── Compute Φ_k(x) mod m
-    my $cyclotomicmod = sub {
-        my ($k, $x, $m) = @_;
+        my $tz = Math::GMPz::Rmpz_scan1($m, 0);
+        if ($tz) {
+            Math::GMPz::Rmpz_tdiv_q_2exp($m, $m, $tz);
+            push @out, [Math::GMPz::Rmpz_init_set_ui(2), $tz];
+            return @out
+              if (Math::GMPz::Rmpz_cmp_ui($m, 1) == 0 or _is_prob_prime($m));
+        }
 
-        Math::GMPz::Rmpz_set_ui($prod, 1);
+        return @out if $bound < 3;
 
-        for my $pair (@{$squarefree_divisors_of->($k)}) {
-            my ($d, $omega) = @$pair;
+        foreach my $p (@{_primes(2, $bound)}) {
+            my $e = 0;
+            while (Math::GMPz::Rmpz_mod_ui($st, $m, $p) == 0) {
+                Math::GMPz::Rmpz_divexact_ui($m, $m, $p);
+                ++$e;
+            }
+            if ($e) {
+                push @out, [Math::GMPz::Rmpz_init_set_ui($p), $e];
+                last
+                  if (Math::GMPz::Rmpz_cmp_ui($m, 1) == 0 or _is_prob_prime($m));
+            }
+        }
 
-            # t ← x^(k/d) − 1  (mod m)
-            Math::GMPz::Rmpz_powm_ui($t, $x, CORE::int($k / $d), $m);
-            Math::GMPz::Rmpz_sub_ui($t, $t, 1);
+        @out;
+    };
 
-            if ($omega & 1) {    # μ(d) = −1 → need modular inverse
-                Math::GMPz::Rmpz_set($tsav, $t);    # preserve $t before invert overwrites it
-                unless (Math::GMPz::Rmpz_invert($t, $t, $m)) {
+    # Exact sequential order-splitting fallback for a single base
+    # Equivalent to checking gcd(Phi_k(x), m) for k = 1 .. $limit:
+    # primitive-order factors come from gcd(x^k - 1, m); prime-multiple hits
+    # (k = d * p^e, only possible when p <= $limit / k) are caught via
+    # $strip_small_primes in custom-base mode (already stripped in default mode).
+    my $split_by_base = sub {
+        my ($m, $bx_mpz, $bx_ui, $limit) = @_;
+        my @out;
 
-                    # $t is not invertible mod $m.
-                    # gcd($tsav, $m) > 1 is a non-trivial factor; store in $g for caller.
-                    Math::GMPz::Rmpz_gcd($g, $tsav, $m);
-                    return undef;
+        Math::GMPz::Rmpz_mod($sx_mod, $bx_mpz, $m);
+        return @out if Math::GMPz::Rmpz_sgn($sx_mod) == 0;
+
+        if (Math::GMPz::Rmpz_cmp_ui($sx_mod, 1) == 0) {
+            return $custom_bases ? $strip_small_primes->($m, $limit) : @out;
+        }
+
+        my $is_two = (defined($bx_ui) && $bx_ui == 2);
+        Math::GMPz::Rmpz_set($spow, $sx_mod);
+
+        for (my $k = 1 ; $k <= $limit ; ++$k) {
+            if ($k > 1) {
+                if ($is_two) {
+                    Math::GMPz::Rmpz_mul_2exp($spow, $spow, 1);
+                    Math::GMPz::Rmpz_sub($spow, $spow, $m)
+                      if Math::GMPz::Rmpz_cmp($spow, $m) >= 0;
+                }
+                elsif (defined $bx_ui) {
+                    Math::GMPz::Rmpz_mul_ui($spow, $spow, $bx_ui);
+                    Math::GMPz::Rmpz_mod($spow, $spow, $m);
+                }
+                else {
+                    Math::GMPz::Rmpz_mul($spow, $spow, $sx_mod);
+                    Math::GMPz::Rmpz_mod($spow, $spow, $m);
+                }
+
+                last if Math::GMPz::Rmpz_sgn($spow) == 0;
+
+                if (Math::GMPz::Rmpz_cmp_ui($spow, 1) == 0) {
+                    if ($custom_bases) {
+                        my $sub_lim = CORE::int($limit / $k);
+                        push @out, $strip_small_primes->($m, $sub_lim)
+                          if $sub_lim >= 2;
+                    }
+                    last;
                 }
             }
 
-            Math::GMPz::Rmpz_mul($prod, $prod, $t);
-            Math::GMPz::Rmpz_mod($prod, $prod, $m);
+            Math::GMPz::Rmpz_sub_ui($st, $spow, 1);
+            Math::GMPz::Rmpz_gcd($sg, $st, $m);
+
+            next if Math::GMPz::Rmpz_cmp_ui($sg, 1) == 0;
+            next if Math::GMPz::Rmpz_cmp($sg, $m) == 0;
+
+            my $f = Math::GMPz::Rmpz_init_set($sg);
+            my $v = Math::GMPz::Rmpz_remove($m, $m, $f);
+
+            if ($custom_bases && !_is_prob_prime($f)) {
+                my $sub_lim = CORE::int($limit / $k);
+                if ($sub_lim >= 2) {
+                    my @sub = $strip_small_primes->($f, $sub_lim);
+                    push @out, map { [$_->[0], $_->[1] * $v] } @sub;
+                }
+            }
+            push @out, [$f, $v] if Math::GMPz::Rmpz_cmp_ui($f, 1) > 0;
+
+            last
+              if (Math::GMPz::Rmpz_cmp_ui($m, 1) == 0 or _is_prob_prime($m));
+
+            Math::GMPz::Rmpz_mod($spow,   $spow,   $m);
+            Math::GMPz::Rmpz_mod($sx_mod, $sx_mod, $m) if !defined $bx_ui;
+
+            last if Math::GMPz::Rmpz_sgn($spow) == 0;
+            if (Math::GMPz::Rmpz_cmp_ui($spow, 1) == 0) {
+                if ($custom_bases) {
+                    my $sub_lim = CORE::int($limit / $k);
+                    push @out, $strip_small_primes->($m, $sub_lim)
+                      if $sub_lim >= 2;
+                }
+                last;
+            }
         }
 
-        $prod;
+        @out;
     };
 
-    my @factors;
+    # Fast batched half-range scan for a single base
+    my $run_base = sub {
+        my ($bx_mpz, $bx_ui, $max_base_ref) = @_;
 
-  OUTER: for my $x (@bases) {
-        my $limit = 1 + __ilog__($n, $x);
+        my $L0 =
+          defined($bx_ui)
+          ? __ilog__($n, $bx_ui)
+          : __ilog__($n, $bx_mpz);
 
-        for (my $k = 3 ; $k <= $limit ; ++$k) {
-            my $phi = $cyclotomicmod->($k, $x, $n);
+        my $calc_limit = sub {
+            my ($l0) = @_;
+            my $lim = $l0 + 1;
+            if (!$custom_bases && defined($bx_ui)) {
 
-            # If cyclotomicmod returned undef, a non-trivial gcd was already
-            # written into $g; otherwise compute gcd(Φ_k(x), n) now.
-            Math::GMPz::Rmpz_gcd($g, $n, $phi) if defined $phi;
+                # Cover boundary multiples r * (1 + floor(L0 / r)) of skipped powers bx^r
+                my $p     = $bx_ui;
+                my $r     = 1;
+                my $bound = CORE::int($$max_base_ref / $bx_ui);
+                while ($p <= $bound) {
+                    $p *= $bx_ui;
+                    ++$r;
+                    my $cand = $r * (1 + CORE::int($l0 / $r));
+                    $lim = $cand if $cand > $lim;
+                }
+            }
+            $lim;
+        };
 
-            # Skip trivial (= 1) or full (= n) GCDs.
-            next if Math::GMPz::Rmpz_cmp_ui($g, 1) == 0;
-            next if Math::GMPz::Rmpz_cmp($g, $n) == 0;
+        my $limit = $calc_limit->($L0);
 
-            # Extract all copies of the factor from n.
-            my $f = Math::GMPz::Rmpz_init_set($g);         # own copy before $g is reused
-            my $v = Math::GMPz::Rmpz_remove($n, $n, $f);
-            push @factors, ($f) x $v;
+      RETRY: while (1) {
+            if ($limit <= 3) {
+                my @pieces = $split_by_base->($n, $bx_mpz, $bx_ui, $limit);
+                $push_extracted->($_->[0], $_->[1], $n) for @pieces;
+                $$max_base_ref = __ilog__($n, 2)
+                  if (!$custom_bases && @pieces && Math::GMPz::Rmpz_cmp_ui($n, 1) > 0);
+                return;
+            }
 
-            last OUTER if (   Math::GMPz::Rmpz_cmp_ui($n, 1) == 0
-                           or _is_prob_prime($n));
+            Math::GMPz::Rmpz_mod($x_mod, $bx_mpz, $n);
+            return if Math::GMPz::Rmpz_sgn($x_mod) == 0;
+
+            if (Math::GMPz::Rmpz_cmp_ui($x_mod, 1) == 0) {
+                if ($custom_bases) {
+                    my @pieces = $strip_small_primes->($n, $limit);
+                    $push_extracted->($_->[0], $_->[1], $n) for @pieces;
+                }
+                return;
+            }
+
+            my $is_two        = (defined($bx_ui) && $bx_ui == 2);
+            my $start         = CORE::int($limit / 2) + 1;
+            my $pow_reduced   = 0;
+            my $need_fallback = 0;
+
+            if (!$is_two) {
+                if ($start <= $L0) {
+                    if (defined $bx_ui) {
+                        Math::GMPz::Rmpz_ui_pow_ui($pow, $bx_ui, $start);
+                    }
+                    else {
+                        Math::GMPz::Rmpz_pow_ui($pow, $x_mod, $start);
+                    }
+                }
+                else {
+                    Math::GMPz::Rmpz_powm_ui($pow, $x_mod, $start, $n);
+                    return if Math::GMPz::Rmpz_sgn($pow) == 0;
+                    $pow_reduced = 1;
+                }
+            }
+
+            # Return codes: 0=continue, 1=run fallback, 2=done, 3=retry, 4=stop base
+            my $handle_g = sub {
+                Math::GMPz::Rmpz_gcd($g, $prod, $n);
+                return 0 if Math::GMPz::Rmpz_cmp_ui($g, 1) == 0;
+
+                if (Math::GMPz::Rmpz_cmp($g, $n) == 0) {
+                    $need_fallback = 1;
+                    return 1;
+                }
+
+                my $f = Math::GMPz::Rmpz_init_set($g);
+                my $v = Math::GMPz::Rmpz_remove($n, $n, $f);
+
+                if (!_is_prob_prime($f)) {
+                    my @sub = $split_by_base->($f, $bx_mpz, $bx_ui, $limit);
+                    $push_extracted->($_->[0], $_->[1] * $v, $n) for @sub;
+                }
+                $push_extracted->($f, $v, $n)
+                  if Math::GMPz::Rmpz_cmp_ui($f, 1) > 0;
+
+                return 2
+                  if (Math::GMPz::Rmpz_cmp_ui($n, 1) == 0 or _is_prob_prime($n));
+
+                my $new_L0 =
+                  defined($bx_ui)
+                  ? __ilog__($n, $bx_ui)
+                  : __ilog__($n, $bx_mpz);
+                $$max_base_ref = __ilog__($n, 2) if !$custom_bases;
+                my $new_limit = $calc_limit->($new_L0);
+
+                if ($new_limit * 4 < $limit * 3) {
+                    $L0    = $new_L0;
+                    $limit = $new_limit;
+                    return 3;
+                }
+
+                $L0          = $new_L0;
+                $pow_reduced = 1;
+                if (!$is_two) {
+                    Math::GMPz::Rmpz_mod($pow, $pow, $n);
+                    Math::GMPz::Rmpz_mod($x_mod, $x_mod, $n) if !defined $bx_ui;
+                    return 4 if Math::GMPz::Rmpz_sgn($pow) == 0;
+                    if (Math::GMPz::Rmpz_cmp_ui($pow, 1) == 0) {
+                        $need_fallback = 1;
+                        return 1;
+                    }
+                }
+
+                0;
+            };
+
+            my $batch_cnt = 0;
+
+            for (my $k = $start ; $k <= $limit ; ++$k) {
+                if ($is_two) {
+                    if ($batch_cnt == 0) {
+                        Math::GMPz::Rmpz_set_ui($prod, 1);
+                        Math::GMPz::Rmpz_mul_2exp($prod, $prod, $k);
+                        Math::GMPz::Rmpz_sub_ui($prod, $prod, 1);
+                        Math::GMPz::Rmpz_mod($prod, $prod, $n)
+                          if ($pow_reduced || $k > $L0);
+                    }
+                    else {
+                        Math::GMPz::Rmpz_mul_2exp($t, $prod, $k);
+                        Math::GMPz::Rmpz_sub($t, $t, $prod);
+                        Math::GMPz::Rmpz_mod($prod, $t, $n);
+                    }
+                }
+                else {
+                    if ($k > $start) {
+                        if (defined $bx_ui) {
+                            Math::GMPz::Rmpz_mul_ui($pow, $pow, $bx_ui);
+                        }
+                        else {
+                            Math::GMPz::Rmpz_mul($pow, $pow, $x_mod);
+                        }
+                        if ($pow_reduced || $k > $L0) {
+                            Math::GMPz::Rmpz_mod($pow, $pow, $n);
+                            last if Math::GMPz::Rmpz_sgn($pow) == 0;
+                        }
+                    }
+
+                    if (Math::GMPz::Rmpz_cmp_ui($pow, 1) == 0) {
+                        $need_fallback = 1;
+                        last;
+                    }
+
+                    if ($batch_cnt == 0) {
+                        Math::GMPz::Rmpz_sub_ui($prod, $pow, 1);
+                    }
+                    else {
+                        Math::GMPz::Rmpz_sub_ui($t, $pow, 1);
+                        Math::GMPz::Rmpz_mul($prod, $prod, $t);
+                        Math::GMPz::Rmpz_mod($prod, $prod, $n);
+                    }
+                }
+
+                if (Math::GMPz::Rmpz_sgn($prod) == 0) {
+                    $need_fallback = 1;
+                    last;
+                }
+
+                if (++$batch_cnt >= $BATCH || $k == $limit) {
+                    $batch_cnt = 0;
+                    my $rc = $handle_g->();
+                    last       if $rc == 1 || $rc == 4;
+                    return     if $rc == 2;
+                    next RETRY if $rc == 3;
+                }
+            }
+
+            if (!$need_fallback && $batch_cnt > 0) {
+                $handle_g->();
+            }
+
+            if ($need_fallback) {
+                my @pieces = $split_by_base->($n, $bx_mpz, $bx_ui, $limit);
+                $push_extracted->($_->[0], $_->[1], $n) for @pieces;
+                $$max_base_ref = __ilog__($n, 2)
+                  if (!$custom_bases && @pieces && Math::GMPz::Rmpz_cmp_ui($n, 1) > 0);
+            }
+
+            return;
+        }
+    };
+
+    # Main driver
+    if ($custom_bases) {
+        my $dummy_max = 0;
+        for my $x (@bases) {
+            my $x_ui =
+                Math::GMPz::Rmpz_fits_ulong_p($x)
+              ? Math::GMPz::Rmpz_get_ui($x)
+              : undef;
+            $run_base->($x, $x_ui, \$dummy_max);
+            last
+              if (Math::GMPz::Rmpz_cmp_ui($n, 1) == 0 or _is_prob_prime($n));
+        }
+    }
+    else {
+        # Every prime p <= max_base + 1 equals Phi_2(p - 1) for a default base
+        my $max_base = __ilog__($n, 2);
+        my @small    = $strip_small_primes->($n, $max_base + 1);
+        push @factors, map { ($_->[0]) x $_->[1] } @small;
+
+        if (Math::GMPz::Rmpz_cmp_ui($n, 1) > 0 && !_is_prob_prime($n)) {
+            $max_base = __ilog__($n, 2);
+
+            my @is_power;
+            for (my $b = 2 ; $b <= CORE::int($max_base / $b) ; ++$b) {
+                next if $is_power[$b];
+                my $lim = CORE::int($max_base / $b);
+                for (my $p = $b ; $p <= $lim ;) {
+                    $p *= $b;
+                    $is_power[$p] = 1;
+                }
+            }
+
+            for (my $x_ui = 2 ; $x_ui <= $max_base ; ++$x_ui) {
+                next if $is_power[$x_ui];
+                Math::GMPz::Rmpz_set_ui($x_mpz, $x_ui);
+                $run_base->($x_mpz, $x_ui, \$max_base);
+                last
+                  if (Math::GMPz::Rmpz_cmp_ui($n, 1) == 0 or _is_prob_prime($n));
+            }
         }
     }
 
-    # If n was not fully factored, the remainder is a (probable) prime factor.
     Math::GMPz::Rmpz_cmp_ui($n, 1) > 0 and push @factors, $n;
 
     @factors = sort { Math::GMPz::Rmpz_cmp($a, $b) } @factors;
@@ -29446,20 +29779,21 @@ sub _build_factorization_blocks {
     my ($m) = @_;
 
     return (
-        Sidef::Types::Block::Block->new(code => sub { $_[0]->fermat_factor($m->mul(_set_int(1e3))) }),
-        Sidef::Types::Block::Block->new(code => sub { $_[0]->holf_factor($m->mul(_set_int(1e4))) }),
-        Sidef::Types::Block::Block->new(code => sub { $_[0]->pell_factor($m->mul(_set_int(5e2))) }),
-
-        #Sidef::Types::Block::Block->new(code => sub { $_[0]->flt_factor(_set_int(_random_prime(1e4)), $m->mul(_set_int(1e2))) }),
-        Sidef::Types::Block::Block->new(code => sub { $_[0]->pm1_factor($m->mul(_set_int(20000)), $m->mul(_set_int(200000))) }),
-        Sidef::Types::Block::Block->new(code => sub { $_[0]->ecm_factor($m->mul(_set_int(600)),  $m->mul(_set_int(20))) }),
-        Sidef::Types::Block::Block->new(code => sub { $_[0]->ecm_factor($m->mul(_set_int(2000)), $m->mul(_set_int(10))) }),
-        Sidef::Types::Block::Block->new(code => sub { $_[0]->pm1_factor($m->mul(_set_int(1e5))) }),
-        Sidef::Types::Block::Block->new(code => sub { $_[0]->pp1_factor($m->mul(_set_int(5e4))) }),
-        Sidef::Types::Block::Block->new(code => sub { $_[0]->pbrent_factor($m->mul(_set_int(1e5))) }),
-        Sidef::Types::Block::Block->new(code => sub { $_[0]->chebyshev_factor($m->mul(_set_int(5e3))) }),
-        Sidef::Types::Block::Block->new(code => sub { $_[0]->phi_finder_factor($m->mul(_set_int(1e2))) }),
-    );
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->fermat_factor($m->mul(_set_int(1e3))) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->holf_factor($m->mul(_set_int(1e4))) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->pell_factor($m->mul(_set_int(5e2))) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->flt_factor(_set_int(_random_prime(1e4)), $m->mul(_set_int(1e2))) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->pm1_factor($m->mul(_set_int(20000)), $m->mul(_set_int(200000))) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->ecm_factor($m->mul(_set_int(600)),  $m->mul(_set_int(20))) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->ecm_factor($m->mul(_set_int(2000)), $m->mul(_set_int(10))) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->pm1_factor($m->mul(_set_int(1e5))) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->pp1_factor($m->mul(_set_int(5e4))) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->pbrent_factor($m->mul(_set_int(1e5))) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->chebyshev_factor($m->mul(_set_int(5e3))) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->cyclotomic_factor(TEN) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->cyclotomic_factor(TWO) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->phi_finder_factor($m->mul(_set_int(1e2))) }),
+           );
 }
 
 sub _apply_recursive_methods {
@@ -29471,19 +29805,6 @@ sub _apply_recursive_methods {
     for my $block (@{$methods->{$m}}) {
         $composite = [map { @{$_->factor($block)} } @$composite];
     }
-
-    # Apply cyclotomic factorization for m >= 2 (however, it's too slow)
-#<<<
-    #~ if ($m->ge(TWO)) {
-        #~ $composite = [
-            #~ map {
-                #~ _is_prob_prime($$_)
-                  #~ ? $_
-                  #~ : @{$_->cyclotomic_factor(map { _set_int($_) } 2 .. CORE::int($m->mul(_set_int(5))))}
-              #~ } @$composite
-        #~ ];
-    #~ }
-#>>>
 
     return $composite;
 }
