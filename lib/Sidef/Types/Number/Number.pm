@@ -29963,100 +29963,431 @@ sub pplus1_factor {
 sub chebyshev_factor {
     my ($n, $B, $x) = @_;
 
-    # The Chebyshev factorization method, taking
-    # advantage of the smoothness of p-1 or p+1.
+    # The Chebyshev factorization method (Williams p+1 / Lucas V-sequence),
+    # Stage 1 up to B1 using Math::Prime::Util::GMP lucasvmod()
+    # plus Stage 2 Baby-Step Giant-Step up to B2 = floor(B1 * ln(B1)).
 
     $n = _any2mpz($$n) // return _array();
 
     Math::GMPz::Rmpz_cmp_ui($n, 1) > 0
       or return _array();
 
-    $B =
-      defined($B)
-      ? do { ref($B) eq __PACKAGE__ or _valid(\$B); _any2ui($$B) || return _array(bless \$n) }
-      : 1e5;
-
-    $x =
-      defined($x)
-      ? do { ref($x) eq __PACKAGE__ or _valid(\$x); Math::GMPz::Rmpz_init_set(_any2mpz($$x) // $TWO) }
-      : Math::GMPz::Rmpz_init_set_ui(CORE::int(CORE::rand(1e9)));
-
-    my $i = Math::GMPz::Rmpz_init_set_ui(2);
-
-    # Try to compute invmod(2, n)
-    # If n is even, return faster
-    Math::GMPz::Rmpz_invert($i, $i, $n)
-      || return _array([TWO, (($n == 2) ? () : _set_int($n >> 1))]);
-
-    state $V1 = Math::GMPz::Rmpz_init_nobless();
-    state $V2 = Math::GMPz::Rmpz_init_nobless();
-
-    my $chebyshevTmod = sub {
-        my ($v, $x) = @_;
-
-        Math::GMPz::Rmpz_mul_2exp($x, $x, 1);
-
-        Math::GMPz::Rmpz_set_ui($V1, 2);
-        Math::GMPz::Rmpz_set($V2, $x);
-
-        my @bits;
-        while ($v) {
-            unshift @bits, $v & 1;
-            $v >>= 1;
+    # Fast O(1) parity check (avoids running Rmpz_invert just to test evenness)
+    if (Math::GMPz::Rmpz_even_p($n)) {
+        if (Math::GMPz::Rmpz_cmp_ui($n, 2) == 0) {
+            return _array([TWO]);
         }
-
-        foreach my $bit (@bits) {
-
-            if ($bit) {
-                Math::GMPz::Rmpz_mul($V1, $V1, $V2);
-                Math::GMPz::Rmpz_powm_ui($V2, $V2, 2, $n);
-                Math::GMPz::Rmpz_sub($V1, $V1, $x);
-                Math::GMPz::Rmpz_sub_ui($V2, $V2, 2);
-                Math::GMPz::Rmpz_mod($V1, $V1, $n);
-            }
-            else {
-                Math::GMPz::Rmpz_mul($V2, $V2, $V1);
-                Math::GMPz::Rmpz_powm_ui($V1, $V1, 2, $n);
-                Math::GMPz::Rmpz_sub($V2, $V2, $x);
-                Math::GMPz::Rmpz_sub_ui($V1, $V1, 2);
-                Math::GMPz::Rmpz_mod($V2, $V2, $n);
-            }
-        }
-
-        Math::GMPz::Rmpz_mul($x, $V1, $i);
-        Math::GMPz::Rmpz_mod($x, $x, $n);
-    };
-
-    my $g     = Math::GMPz::Rmpz_init();
-    my $lnB   = CORE::log($B);
-    my $sqrtB = Math::Prime::Util::GMP::sqrtint($B);
-
-    foreach my $p (@{_primes(2, $sqrtB)}) {
-        $chebyshevTmod->($p**CORE::int($lnB / CORE::log($p)), $x);
+        my $q = Math::GMPz::Rmpz_init();
+        Math::GMPz::Rmpz_tdiv_q_2exp($q, $n, 1);
+        return _array([TWO, bless(\$q)]);
     }
 
-    for (my $p = _next_prime($sqrtB) ; $p <= $B ; $p = (HAS_PRIME_UTIL ? Math::Prime::Util::next_prime($p) : Math::Prime::Util::GMP::next_prime($p))) {
+    if (defined($B)) {
+        ref($B) eq __PACKAGE__ or _valid(\$B);
+        $B = _any2ui($$B) || return _array([bless(\$n)]);
+        return _array([bless(\$n)]) if $B < 2;
+    }
+    else {
+        $B = 100_000;
+    }
 
-        $chebyshevTmod->($p, $x);    # T_k(x) (mod n)
+    # Reusable unblessed GMPz scratchpads (never returned or blessed)
+    state $V           = Math::GMPz::Rmpz_init_nobless();
+    state $prod        = Math::GMPz::Rmpz_init_nobless();
+    state $K           = Math::GMPz::Rmpz_init_nobless();
+    state $K_tmp       = Math::GMPz::Rmpz_init_nobless();
+    state $V_stage1    = Math::GMPz::Rmpz_init_nobless();
+    state $V_D         = Math::GMPz::Rmpz_init_nobless();
+    state $V_prev      = Math::GMPz::Rmpz_init_nobless();
+    state $V_curr      = Math::GMPz::Rmpz_init_nobless();
+    state $V_tmp       = Math::GMPz::Rmpz_init_nobless();
+    state $V_prev_save = Math::GMPz::Rmpz_init_nobless();
+    state $V_curr_save = Math::GMPz::Rmpz_init_nobless();
+    state @V_baby;
 
-        Math::GMPz::Rmpz_sub_ui($g, $x, 1);
+    # Work directly with V = 2*x (mod n) so V_k(2*x, 1) = 2*T_k(x).
+    if (defined($x)) {
+        ref($x) eq __PACKAGE__ or _valid(\$x);
+        Math::GMPz::Rmpz_set($V, _any2mpz($$x) // $TWO);
+    }
+    else {
+        # Avoid degenerate default seeds x = 0 or x = 1
+        Math::GMPz::Rmpz_set_ui($V, 2 + CORE::int(CORE::rand(1e9)));
+    }
+
+    Math::GMPz::Rmpz_mul_2exp($V, $V, 1);
+    Math::GMPz::Rmpz_mod($V, $V, $n);
+
+    # Blessed because it may be returned directly via bless(\$g)
+    my $g = Math::GMPz::Rmpz_init();
+
+    my $split_n = sub {
+        my $q = Math::GMPz::Rmpz_init();
+        Math::GMPz::Rmpz_divexact($q, $n, $g);
+        return
+          _array(
+                 Math::GMPz::Rmpz_cmp($g, $q) <= 0
+                 ? [bless(\$g), bless(\$q)]
+                 : [bless(\$q), bless(\$g)]
+                );
+    };
+
+    # Early check for seeds where x == +-1 (mod p or mod n)
+    Math::GMPz::Rmpz_sub_ui($g, $V, 2);
+    Math::GMPz::Rmpz_gcd($g, $g, $n);
+    if (Math::GMPz::Rmpz_cmp_ui($g, 1) > 0) {
+        return Math::GMPz::Rmpz_cmp($g, $n) == 0 ? _array([bless(\$n)]) : $split_n->();
+    }
+
+    Math::GMPz::Rmpz_add_ui($g, $V, 2);
+    Math::GMPz::Rmpz_gcd($g, $g, $n);
+    if (Math::GMPz::Rmpz_cmp_ui($g, 1) > 0) {
+        return Math::GMPz::Rmpz_cmp($g, $n) == 0 ? _array([bless(\$n)]) : $split_n->();
+    }
+
+    # ---------------- Stage 1 ----------------
+
+    # p = 2: V_{2^e}(V, 1) is e repeated squarings (V <- V^2 - 2 mod n)
+    for (my $k = $B ; $k >= 2 ; $k >>= 1) {
+        Math::GMPz::Rmpz_mul($V, $V, $V);
+        Math::GMPz::Rmpz_sub_ui($V, $V, 2);
+        Math::GMPz::Rmpz_mod($V, $V, $n);
+
+        Math::GMPz::Rmpz_sub_ui($g, $V, 2);
+        Math::GMPz::Rmpz_gcd($g, $g, $n);
+        if (Math::GMPz::Rmpz_cmp_ui($g, 1) > 0) {
+            return Math::GMPz::Rmpz_cmp($g, $n) == 0 ? _array([bless(\$n)]) : $split_n->();
+        }
+    }
+
+    # For B == 2 there are no odd primes in Stage 1 and ln(2) < 1 skips Stage 2
+    return _array([bless(\$n)]) if $B < 3;
+
+    my $n_str       = Math::GMPz::Rmpz_get_str($n, 10);
+    my $chunk_limit = 64;
+    my $max_chunk   = 256;
+    my @batch;
+
+    Math::GMPz::Rmpz_set_ui($K, 1);
+
+    my $apply_lucas_k = sub {
+        my ($k_mpz, $dest) = @_;
+        my $v_res = Math::Prime::Util::GMP::lucasvmod(Math::GMPz::Rmpz_get_str($V, 10), 1, Math::GMPz::Rmpz_get_str($k_mpz, 10), $n_str);
+        Math::GMPz::Rmpz_set_str($dest, $v_res, 10);
+        Math::GMPz::Rmpz_mod($dest, $dest, $n);
+    };
+
+    my $flush_batch = sub {
+        return unless @batch;
+
+        Math::GMPz::Rmpz_set_str($K, Math::Prime::Util::GMP::vecprod(@batch), 10);
+
+        # Leave $V intact as the pre-chunk checkpoint until gcd == 1
+        $apply_lucas_k->($K, $V_tmp);
+        Math::GMPz::Rmpz_sub_ui($g, $V_tmp, 2);
         Math::GMPz::Rmpz_gcd($g, $g, $n);
 
         if (Math::GMPz::Rmpz_cmp_ui($g, 1) > 0) {
+            return $split_n->() if Math::GMPz::Rmpz_cmp($g, $n) < 0;
 
-            if (Math::GMPz::Rmpz_cmp($g, $n) == 0) {
-                return _array([bless \$n]);
+            # Overshot (g == n): binary-split @batch from checkpoint $V
+            my $lo = 0;
+            my $hi = $#batch;
+
+            while ($lo < $hi) {
+                my $mid = ($lo + $hi) >> 1;
+
+                Math::GMPz::Rmpz_set_str($K_tmp, Math::Prime::Util::GMP::vecprod(@batch[$lo .. $mid]), 10);
+                $apply_lucas_k->($K_tmp, $V_tmp);
+                Math::GMPz::Rmpz_sub_ui($g, $V_tmp, 2);
+                Math::GMPz::Rmpz_gcd($g, $g, $n);
+
+                if (Math::GMPz::Rmpz_cmp_ui($g, 1) > 0) {
+                    return $split_n->() if Math::GMPz::Rmpz_cmp($g, $n) < 0;
+                    $hi = $mid;
+                }
+                else {
+                    Math::GMPz::Rmpz_swap($V, $V_tmp);
+                    $lo = $mid + 1;
+                }
             }
 
-            my $x = Math::GMPz::Rmpz_init();
-            my $y = Math::GMPz::Rmpz_init();
-
-            Math::GMPz::Rmpz_set($y, $g);
-            Math::GMPz::Rmpz_divexact($x, $n, $g);
-
-            my @f = map { bless \$_ } sort { Math::GMPz::Rmpz_cmp($a, $b) } ($x, $y);
-            return _array(\@f);
+            return _array([bless(\$n)]);
         }
+
+        Math::GMPz::Rmpz_swap($V, $V_tmp);
+        Math::GMPz::Rmpz_set_ui($K, 1);
+        @batch = ();
+        $chunk_limit <<= 1 if $chunk_limit < $max_chunk;
+        return;
+    };
+
+    my $step_prime = sub {
+        my ($p) = @_;
+        push @batch, $p;
+        return $flush_batch->() if @batch >= $chunk_limit;
+        return;
+    };
+
+    my $sqrtB = 0 + Math::Prime::Util::GMP::sqrtint($B);
+
+    # Odd primes p <= sqrt(B): repeat p e times inside the chunk exponent K
+    if ($sqrtB >= 3) {
+        foreach my $p (@{_primes(3, $sqrtB)}) {
+            for (my $k = $B ; $k >= $p ; $k = CORE::int($k / $p)) {
+                if (defined(my $res = $step_prime->($p))) {
+                    return $res;
+                }
+            }
+        }
+    }
+
+    # Remaining primes in (sqrt(B), B], sieved in bounded-memory segments
+    my $sieve_step = 1_000_000;
+    for (my $lo = ($sqrtB < 3 ? 3 : $sqrtB + 1) ; $lo <= $B ;) {
+        my $hi = ($B - $lo >= $sieve_step) ? ($lo + $sieve_step - 1) : $B;
+
+        foreach my $p (@{_primes($lo, $hi)}) {
+            if (defined(my $res = $step_prime->($p))) {
+                return $res;
+            }
+        }
+
+        last if $hi == $B;
+        $lo = $hi + 1;
+    }
+
+    if (defined(my $res = $flush_batch->())) {
+        return $res;
+    }
+
+    # ---------------- Stage 2 (Baby-Step Giant-Step) ----------------
+
+    # Automatic Stage 2 bound: B2 = floor(B1 * ln(B1)), capped for exact double division
+    my $lnB1   = CORE::log($B);
+    my $max_b2 = (~0 > 9e15) ? 9e15 : ~0;
+    my $B2 =
+        ($lnB1 > 1)
+      ? ($B < ($max_b2 / $lnB1) ? CORE::int($B * $lnB1) : $max_b2)
+      : $B;
+
+    return _array([bless(\$n)]) if $B2 <= $B;
+
+    # Free check for factors with beta == -1 (mod p), and early exit if V == -2 (mod n)
+    Math::GMPz::Rmpz_add_ui($g, $V, 2);
+    Math::GMPz::Rmpz_gcd($g, $g, $n);
+    if (Math::GMPz::Rmpz_cmp_ui($g, 1) > 0) {
+        return Math::GMPz::Rmpz_cmp($g, $n) == 0 ? _array([bless(\$n)]) : $split_n->();
+    }
+
+    # Adaptive primorial stride D (ensures B1 >= D/2 so every prime q > B1 has gcd(q, D) = 1)
+    my $span = $B2 - $B;
+    my $D =
+        ($B >= 1155 && $span >= 150_000) ? 2_310
+      : ($B >= 105 && $span >= 2_000)    ? 210
+      : ($B >= 15)                       ? 30
+      :                                    6;
+    my $halfD = $D >> 1;
+
+    Math::GMPz::Rmpz_set($V_stage1, $V);
+
+    # Baby steps: store V_r(V_stage1, 1) for 1 <= r < D/2 with gcd(r, D) = 1.
+    # Temporarily reuse $V_D for V_2, $V_prev for V_{r-2}, $V_curr for V_r.
+    Math::GMPz::Rmpz_mul($V_D, $V_stage1, $V_stage1);
+    Math::GMPz::Rmpz_sub_ui($V_D, $V_D, 2);
+    Math::GMPz::Rmpz_mod($V_D, $V_D, $n);
+
+    Math::GMPz::Rmpz_set($V_prev, $V_stage1);
+    Math::GMPz::Rmpz_mul($V_curr, $V_D, $V_stage1);
+    Math::GMPz::Rmpz_sub($V_curr, $V_curr, $V_stage1);
+    Math::GMPz::Rmpz_mod($V_curr, $V_curr, $n);
+
+    $V_baby[1] //= Math::GMPz::Rmpz_init_nobless();
+    Math::GMPz::Rmpz_set($V_baby[1], $V_stage1);
+
+    for (my $r = 5 ; $r < $halfD ; $r += 2) {
+        Math::GMPz::Rmpz_mul($V_tmp, $V_D, $V_curr);
+        Math::GMPz::Rmpz_sub($V_tmp, $V_tmp, $V_prev);
+        Math::GMPz::Rmpz_mod($V_tmp, $V_tmp, $n);
+        Math::GMPz::Rmpz_swap($V_prev, $V_curr);
+        Math::GMPz::Rmpz_swap($V_curr, $V_tmp);
+
+        next if ($D >= 30   && !($r % 3 && $r % 5));
+        next if ($D >= 210  && !($r % 7));
+        next if ($D == 2310 && !($r % 11));
+
+        $V_baby[$r] //= Math::GMPz::Rmpz_init_nobless();
+        Math::GMPz::Rmpz_set($V_baby[$r], $V_curr);
+    }
+
+    # Finish V_{D/2} (already in $V_curr for D == 6), then V_D = V_{D/2}^2 - 2 (mod n)
+    if ($D > 6) {
+        Math::GMPz::Rmpz_mul($V_tmp, $V_D, $V_curr);
+        Math::GMPz::Rmpz_sub($V_tmp, $V_tmp, $V_prev);
+        Math::GMPz::Rmpz_mod($V_tmp, $V_tmp, $n);
+        Math::GMPz::Rmpz_swap($V_curr, $V_tmp);
+    }
+    Math::GMPz::Rmpz_mul($V_D, $V_curr, $V_curr);
+    Math::GMPz::Rmpz_sub_ui($V_D, $V_D, 2);
+    Math::GMPz::Rmpz_mod($V_D, $V_D, $n);
+
+    # Giant-step batch state (batch size 256 amortizes GCD overhead)
+    my $batch_size_s2 = 256;
+    my @batch_s2;
+    my $batch_k_start = 0;
+    my $k_cur         = -1;
+    my @seen_k;
+    Math::GMPz::Rmpz_set_ui($prod, 1);
+
+    my $flush_s2 = sub {
+        return unless @batch_s2;
+
+        Math::GMPz::Rmpz_gcd($g, $prod, $n);
+        if (Math::GMPz::Rmpz_cmp_ui($g, 1) > 0) {
+            return $split_n->() if Math::GMPz::Rmpz_cmp($g, $n) < 0;
+
+            # Overshot (g == n): replay recorded (k, r) pairs from batch checkpoint
+            Math::GMPz::Rmpz_set($V_prev, $V_prev_save);
+            Math::GMPz::Rmpz_set($V_curr, $V_curr_save);
+            my $k_rep = $batch_k_start;
+
+            foreach my $entry (@batch_s2) {
+                my ($ek, $er, $eq) = @$entry;
+                while ($k_rep < $ek) {
+                    Math::GMPz::Rmpz_mul($V_tmp, $V_D, $V_curr);
+                    Math::GMPz::Rmpz_sub($V_tmp, $V_tmp, $V_prev);
+                    Math::GMPz::Rmpz_mod($V_tmp, $V_tmp, $n);
+                    Math::GMPz::Rmpz_swap($V_prev, $V_curr);
+                    Math::GMPz::Rmpz_swap($V_curr, $V_tmp);
+                    ++$k_rep;
+                }
+
+                Math::GMPz::Rmpz_sub($g, $V_curr, $V_baby[$er]);
+                Math::GMPz::Rmpz_gcd($g, $g, $n);
+                if (Math::GMPz::Rmpz_cmp_ui($g, 1) > 0) {
+                    return $split_n->() if Math::GMPz::Rmpz_cmp($g, $n) < 0;
+
+                    # Single (k, r) vanished mod n: disambiguate k*D - r vs k*D + r
+                    my $base_kD      = $ek * $D;
+                    my $q_other      = ($eq < $base_kD) ? ($base_kD + $er) : ($base_kD - $er);
+                    my $V_stage1_str = Math::GMPz::Rmpz_get_str($V_stage1, 10);
+
+                    foreach my $cand ($eq, $q_other) {
+                        my $v_res = Math::Prime::Util::GMP::lucasvmod($V_stage1_str, 1, $cand, $n_str);
+                        Math::GMPz::Rmpz_set_str($g, $v_res, 10);
+                        Math::GMPz::Rmpz_sub_ui($g, $g, 2);
+                        Math::GMPz::Rmpz_gcd($g, $g, $n);
+                        if (Math::GMPz::Rmpz_cmp_ui($g, 1) > 0) {
+                            return Math::GMPz::Rmpz_cmp($g, $n) == 0
+                              ? _array([bless(\$n)])
+                              : $split_n->();
+                        }
+                    }
+                }
+            }
+            return _array([bless(\$n)]);
+        }
+
+        Math::GMPz::Rmpz_set_ui($prod, 1);
+        @batch_s2 = ();
+        return;
+    };
+
+    for (my $lo = $B + 1 ; $lo <= $B2 ;) {
+        my $hi = ($B2 - $lo >= $sieve_step) ? ($lo + $sieve_step - 1) : $B2;
+
+        foreach my $q (@{_primes($lo, $hi)}) {
+            my $k = CORE::int($q / $D);
+            my $r = $q - $k * $D;
+            if ($r > $halfD) {
+                ++$k;
+                $r = $D - $r;
+            }
+
+            # Skip if twin partner k*D - r was already accumulated for this k
+            next if ($seen_k[$r] // -1) == $k;
+            $seen_k[$r] = $k;
+
+            if ($k_cur < 0) {
+
+                # Jump directly to (V_{(k-1)D}, V_{kD}) using a binary Lucas pair ladder
+                if ($k == 1) {
+                    Math::GMPz::Rmpz_set_ui($V_prev, 2);
+                    Math::GMPz::Rmpz_set($V_curr, $V_D);
+                }
+                else {
+                    my $m = $k - 1;
+                    Math::GMPz::Rmpz_set($V_prev, $V_D);
+                    Math::GMPz::Rmpz_mul($V_curr, $V_D, $V_D);
+                    Math::GMPz::Rmpz_sub_ui($V_curr, $V_curr, 2);
+                    Math::GMPz::Rmpz_mod($V_curr, $V_curr, $n);
+
+                    my $t    = $m;
+                    my $mask = 1;
+                    while ($t >>= 1) {
+                        $mask <<= 1;
+                    }
+                    $mask >>= 1;
+
+                    while ($mask) {
+                        if ($m & $mask) {
+                            Math::GMPz::Rmpz_mul($V_prev, $V_prev, $V_curr);
+                            Math::GMPz::Rmpz_sub($V_prev, $V_prev, $V_D);
+                            Math::GMPz::Rmpz_mod($V_prev, $V_prev, $n);
+
+                            Math::GMPz::Rmpz_mul($V_curr, $V_curr, $V_curr);
+                            Math::GMPz::Rmpz_sub_ui($V_curr, $V_curr, 2);
+                            Math::GMPz::Rmpz_mod($V_curr, $V_curr, $n);
+                        }
+                        else {
+                            Math::GMPz::Rmpz_mul($V_curr, $V_curr, $V_prev);
+                            Math::GMPz::Rmpz_sub($V_curr, $V_curr, $V_D);
+                            Math::GMPz::Rmpz_mod($V_curr, $V_curr, $n);
+
+                            Math::GMPz::Rmpz_mul($V_prev, $V_prev, $V_prev);
+                            Math::GMPz::Rmpz_sub_ui($V_prev, $V_prev, 2);
+                            Math::GMPz::Rmpz_mod($V_prev, $V_prev, $n);
+                        }
+                        $mask >>= 1;
+                    }
+                }
+                $k_cur = $k;
+            }
+            else {
+                while ($k_cur < $k) {
+                    Math::GMPz::Rmpz_mul($V_tmp, $V_D, $V_curr);
+                    Math::GMPz::Rmpz_sub($V_tmp, $V_tmp, $V_prev);
+                    Math::GMPz::Rmpz_mod($V_tmp, $V_tmp, $n);
+                    Math::GMPz::Rmpz_swap($V_prev, $V_curr);
+                    Math::GMPz::Rmpz_swap($V_curr, $V_tmp);
+                    ++$k_cur;
+                }
+            }
+
+            if (!@batch_s2) {
+                $batch_k_start = $k_cur;
+                Math::GMPz::Rmpz_set($V_prev_save, $V_prev);
+                Math::GMPz::Rmpz_set($V_curr_save, $V_curr);
+            }
+
+            push @batch_s2, [$k, $r, $q];
+            Math::GMPz::Rmpz_sub($g, $V_curr, $V_baby[$r]);
+            Math::GMPz::Rmpz_mul($prod, $prod, $g);
+            Math::GMPz::Rmpz_mod($prod, $prod, $n);
+
+            if (@batch_s2 >= $batch_size_s2) {
+                if (defined(my $res = $flush_s2->())) {
+                    return $res;
+                }
+            }
+        }
+
+        last if $hi == $B2;
+        $lo = $hi + 1;
+    }
+
+    if (defined(my $res = $flush_s2->())) {
+        return $res;
     }
 
     _array([bless(\$n)]);
@@ -30497,7 +30828,8 @@ sub phi_finder_factor {
     Math::GMPz::Rmpz_cmp_ui($n, 1) > 0
       or return _array();
 
-    $k = defined($k)
+    $k =
+      defined($k)
       ? do { ref($k) eq __PACKAGE__ or _valid(\$k); _any2ui($$k) || return _array(bless \$n) }
       : 10_000;
 
@@ -30577,11 +30909,11 @@ sub phi_finder_factor {
 
     # Phase 1: fast linear shift loop (zero table overhead for close primes)
     my $i_limit = ($k < 128) ? $k : 128;
-    my $i = 0;
+    my $i       = 0;
 
     while (1) {
         if (Math::GMPz::Rmpz_popcount($E0) == 1) {
-            my $t = Math::GMPz::Rmpz_scan1($E0, 0);
+            my $t     = Math::GMPz::Rmpz_scan1($E0, 0);
             my $delta = Math::GMPz::Rmpz_init_set_ui($i);
             Math::GMPz::Rmpz_mul_ui($delta, $delta, $S);
             Math::GMPz::Rmpz_add_ui($delta, $delta, $L - $t);
@@ -30602,7 +30934,8 @@ sub phi_finder_factor {
     # For odd semiprimes n = p*q: 4 | phi(n) always, and 8 | phi(n) when
     # n == 3 (mod 4), so Delta = E - phi(n) == E (mod step).
     # For odd perfect powers, fall back to step = 2 (2 | phi(n) always).
-    my $step_log2 = Math::GMPz::Rmpz_perfect_power_p($n)
+    my $step_log2 =
+      Math::GMPz::Rmpz_perfect_power_p($n)
       ? 1
       : (Math::GMPz::Rmpz_tstbit($n, 1) ? 3 : 2);
     my $step = 1 << $step_log2;    # 2, 4, or 8
@@ -30638,7 +30971,8 @@ sub phi_finder_factor {
     # Baby-step size B = clamp(isqrt(M) + 1, 1, min(M + 1, 2^20))
     my $tmp = $exp;    # reuse allocated mpz_t
     Math::GMPz::Rmpz_sqrt($tmp, $M);
-    my $B = (Math::GMPz::Rmpz_cmp_ui($tmp, (1 << 20) - 1) >= 0)
+    my $B =
+        (Math::GMPz::Rmpz_cmp_ui($tmp, (1 << 20) - 1) >= 0)
       ? (1 << 20)
       : (Math::GMPz::Rmpz_get_ui($tmp) + 1);
 
@@ -30694,7 +31028,7 @@ sub phi_finder_factor {
 
     my $g     = Math::GMPz::Rmpz_init_set($inv_step);
     my $base  = Math::GMPz::Rmpz_init_set_ui(1 << $step);
-    my $delta = $d_cur;    # reuse allocated mpz_t
+    my $delta = $d_cur;                                     # reuse allocated mpz_t
     my $q_mpz = Math::GMPz::Rmpz_init_set_ui(1);
 
     while (1) {

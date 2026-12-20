@@ -23,7 +23,7 @@ WriteMakefile
                    'Math::GMPz' => '0.48',
                    'Math::MPC' => '1.09',
                    'Math::MPFR' => '3.36',
-                   'Math::Prime::Util::GMP' => '0.53',
+                   'Math::Prime::Util::GMP' => '0.54',
                    'Memoize' => 0,
                    'Scalar::Util' => '1.45',
                    'Socket' => 0,

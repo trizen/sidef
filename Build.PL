@@ -77,7 +77,7 @@ my $builder = $class->new(
         'Math::MPC'              => '1.09',
         'Math::GMPq'             => '0.45',
         'Math::GMPz'             => '0.48',
-        'Math::Prime::Util::GMP' => '0.53',
+        'Math::Prime::Util::GMP' => '0.54',
 
         # Algorithm Libraries (Required)
         'Algorithm::Combinatorics' => '0.27',
