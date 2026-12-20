@@ -31207,50 +31207,721 @@ sub phi_finder_factor {
     return _array(bless \$n);
 }
 
+sub _record_gcd_hit {
+    my ($g, $n, $seen_divisor, $factors) = @_;
+
+    if (    Math::GMPz::Rmpz_cmp_ui($g, 1) > 0
+        and Math::GMPz::Rmpz_cmp($g, $n) < 0
+        and !$seen_divisor->{Math::GMPz::Rmpz_get_str($g, 16)}++) {
+        push @$factors, Math::GMPz::Rmpz_init_set($g);
+    }
+
+    return;
+}
+
+sub _record_power_hit {
+    my ($z, $base, $e, $sign, $params) = @_;
+
+    my $t = _power_factor(Math::GMPz::Rmpz_init_set($z)) || 1;
+    if ($t > 1) {
+        my $rt = Math::GMPz::Rmpz_init();
+        Math::GMPz::Rmpz_root($rt, $z, $t);
+        push @$params, [$rt, $t, Math::GMPz::Rmpz_init_set($base), $e, $sign];
+    }
+
+    return;
+}
+
+# Reduce (r, e) so r is not a proper perfect power (r = b^k => (b, e*k)).
+sub _reduce_power_base {
+    my ($r, $e) = @_;
+
+    if (    Math::GMPz::Rmpz_cmp_ui($r, 1) > 0
+        and Math::GMPz::Rmpz_perfect_power_p($r)) {
+        my $k = _power_factor(Math::GMPz::Rmpz_init_set($r)) || 1;
+        if ($k > 1) {
+            my $b = Math::GMPz::Rmpz_init();
+            Math::GMPz::Rmpz_root($b, $r, $k);
+            return ($b, $e * $k);
+        }
+    }
+
+    return ($r, $e);
+}
+
+# Check trivial factor 2 (if n > 2 is even) and n ± 1 = r^t relations once.
+sub _check_trivial_relations {
+    my ($n, $params, $divisors, $seen_divisor) = @_;
+
+    if (    Math::GMPz::Rmpz_even_p($n)
+        and Math::GMPz::Rmpz_cmp_ui($n, 2) > 0
+        and !$seen_divisor->{2}++) {
+        push @$divisors, Math::GMPz::Rmpz_init_set_ui(2);
+    }
+
+    state $tmp = Math::GMPz::Rmpz_init_nobless();
+
+    # n - 1 = r^t  =>  r^t + 1^t == n  (sign = +1)
+    Math::GMPz::Rmpz_sub_ui($tmp, $n, 1);
+    if (    Math::GMPz::Rmpz_cmp_ui($tmp, 1) > 0
+        and Math::GMPz::Rmpz_perfect_power_p($tmp)) {
+        my $t = _power_factor(Math::GMPz::Rmpz_init_set($tmp)) || 1;
+        if ($t > 1) {
+            my $r = Math::GMPz::Rmpz_init();
+            Math::GMPz::Rmpz_root($r, $tmp, $t);
+            push @$params, [$r, $t, Math::GMPz::Rmpz_init_set_ui(1), $t, 1];
+        }
+    }
+
+    # n + 1 = r^t  =>  r^t - 1^t == n  (sign = -1)
+    Math::GMPz::Rmpz_add_ui($tmp, $n, 1);
+    if (Math::GMPz::Rmpz_perfect_power_p($tmp)) {
+        my $t = _power_factor(Math::GMPz::Rmpz_init_set($tmp)) || 1;
+        if ($t > 1) {
+            my $r = Math::GMPz::Rmpz_init();
+            Math::GMPz::Rmpz_root($r, $tmp, $t);
+            push @$params, [$r, $t, Math::GMPz::Rmpz_init_set_ui(1), $t, -1];
+        }
+    }
+
+    return;
+}
+
+# Aurifeuillean polynomials for square-free s:
+#   s => [sign_req, exp_unit, C_coeffs, D_coeffs]
+#   sign_req: +1 for x^s + y^s, -1 for x^s - y^s
+#   exp_unit: s (if odd) or s/2 (if even) — must divide g_odd
+#   C(x,y)  = sum C_coeffs[i] * x^(dC-i) * y^i
+#   D(x,y)  = T * sum D_coeffs[i] * x^(dD-i) * y^i, where T^2 = s*x*y
+my %AURIFEUILLAN = (
+                    2  => [ 1, 1,  [1, 1],                   [1]],
+                    3  => [ 1, 3,  [1, 1],                   [1]],
+                    5  => [-1, 5,  [1, 3, 1],                [1, 1]],
+                    6  => [ 1, 3,  [1, 3, 1],                [1, 1]],
+                    7  => [ 1, 7,  [1, 3, 3, 1],             [1, 1, 1]],
+                    10 => [ 1, 5,  [1, 5, 7, 5, 1],          [1, 2, 2, 1]],
+                    11 => [ 1, 11, [1, 5, -1, -1, 5, 1],     [1, 1, -1, 1, 1]],
+                    13 => [-1, 13, [1, 7, 15, 19, 15, 7, 1], [1, 3, 5, 5, 3, 1]],
+                    14 => [ 1, 7,  [1, 7, 3, -7, 3, 7, 1],   [1, 2, -1, -1, 2, 1]],
+                   );
+
+# Evaluate homogeneous polynomial sum c[i] * x^(d-i) * y^i (mod n).
+sub _eval_homog_poly {
+    my ($out, $coeffs, $x, $y, $n, $r2_is_one) = @_;
+
+    state $y_pow = Math::GMPz::Rmpz_init_nobless();
+
+    # All leading coefficients in %AURIFEUILLAN are 1.
+    Math::GMPz::Rmpz_set_ui($out, 1);
+
+    if ($r2_is_one) {
+        for my $i (1 .. $#$coeffs) {
+            Math::GMPz::Rmpz_mul($out, $out, $x);
+            my $c = $coeffs->[$i];
+            if ($c > 0) {
+                Math::GMPz::Rmpz_add_ui($out, $out, $c);
+            }
+            elsif ($c < 0) {
+                Math::GMPz::Rmpz_sub_ui($out, $out, -$c);
+            }
+            Math::GMPz::Rmpz_mod($out, $out, $n);
+        }
+    }
+    else {
+        Math::GMPz::Rmpz_set_ui($y_pow, 1);
+        for my $i (1 .. $#$coeffs) {
+            Math::GMPz::Rmpz_mul($out,   $out,   $x);
+            Math::GMPz::Rmpz_mul($y_pow, $y_pow, $y);
+            Math::GMPz::Rmpz_mod($y_pow, $y_pow, $n);
+            my $c = $coeffs->[$i];
+            if ($c > 0) {
+                Math::GMPz::Rmpz_addmul_ui($out, $y_pow, $c);
+            }
+            elsif ($c < 0) {
+                Math::GMPz::Rmpz_submul_ui($out, $y_pow, -$c);
+            }
+            Math::GMPz::Rmpz_mod($out, $out, $n);
+        }
+    }
+
+    return;
+}
+
+sub _aurifeuillean_factors {
+    my ($n, $r1, $e1, $r2, $e2, $ge, $sign, $r2_is_one, $seen_divisor, $factors) = @_;
+
+    my $p = $e1 / $ge;
+    my $q = $e2 / $ge;
+
+    # Split ge = 2^v * g_odd.
+    my $v     = 0;
+    my $g_odd = $ge;
+    while (($g_odd & 1) == 0) {
+        $g_odd >>= 1;
+        $v++;
+    }
+
+    state $prod = Math::GMPz::Rmpz_init_nobless();
+    state $w    = Math::GMPz::Rmpz_init_nobless();
+    state $x    = Math::GMPz::Rmpz_init_nobless();
+    state $y    = Math::GMPz::Rmpz_init_nobless();
+    state $T    = Math::GMPz::Rmpz_init_nobless();
+    state $C    = Math::GMPz::Rmpz_init_nobless();
+    state $D    = Math::GMPz::Rmpz_init_nobless();
+    state $g    = Math::GMPz::Rmpz_init_nobless();
+
+    my $p_odd = $p & 1;
+    my $q_odd = $q & 1;
+
+    for my $s (2, 3, 5, 6, 7, 10, 11, 13, 14) {
+        my ($s_req, $exp_unit, $c_coeffs, $d_coeffs) = @{$AURIFEUILLAN{$s}};
+
+        next if $g_odd % $exp_unit != 0;
+
+        if ($s_req < 0) {
+            next if $sign > 0;
+        }
+        elsif (($s & 1) == 0) {
+            next if $sign > 0  and $v != 1;
+            next if $sign < 0  and $v < 2;
+            next if $sign == 0 and $v < 1;
+        }
+        else {
+            next if $sign > 0 and $v != 0;
+            next if $sign < 0 and $v < 1;
+        }
+
+        # s * x * y is a square iff s * r1^(p mod 2) * r2^(q mod 2) is a square.
+        Math::GMPz::Rmpz_set_ui($prod, $s);
+        Math::GMPz::Rmpz_mul($prod, $prod, $r1) if $p_odd;
+        Math::GMPz::Rmpz_mul($prod, $prod, $r2) if !$r2_is_one and $q_odd;
+
+        next unless Math::GMPz::Rmpz_perfect_square_p($prod);
+
+        my $m  = $g_odd / $exp_unit;
+        my $h1 = ($p * $m - $p_odd) >> 1;
+        my $h2 = ($q * $m - $q_odd) >> 1;
+
+        Math::GMPz::Rmpz_sqrt($w, $prod);
+        Math::GMPz::Rmpz_mod($T, $w, $n);
+
+        if ($h1) {
+            Math::GMPz::Rmpz_powm_ui($x, $r1, $h1, $n);
+            Math::GMPz::Rmpz_mul($T, $T, $x);
+            Math::GMPz::Rmpz_mod($T, $T, $n);
+
+            # Reuse r1^h1 to build x = r1^(2*h1 + p_odd) mod n.
+            Math::GMPz::Rmpz_mul($x, $x, $x);
+            Math::GMPz::Rmpz_mul($x, $x, $r1) if $p_odd;
+            Math::GMPz::Rmpz_mod($x, $x, $n);
+        }
+        else {
+            Math::GMPz::Rmpz_mod($x, $r1, $n);
+        }
+
+        if (!$r2_is_one) {
+            if ($h2) {
+                Math::GMPz::Rmpz_powm_ui($y, $r2, $h2, $n);
+                Math::GMPz::Rmpz_mul($T, $T, $y);
+                Math::GMPz::Rmpz_mod($T, $T, $n);
+                Math::GMPz::Rmpz_mul($y, $y, $y);
+                Math::GMPz::Rmpz_mul($y, $y, $r2) if $q_odd;
+                Math::GMPz::Rmpz_mod($y, $y, $n);
+            }
+            else {
+                Math::GMPz::Rmpz_mod($y, $r2, $n);
+            }
+        }
+
+        _eval_homog_poly($C, $c_coeffs, $x, $y, $n, $r2_is_one);
+        _eval_homog_poly($D, $d_coeffs, $x, $y, $n, $r2_is_one);
+        Math::GMPz::Rmpz_mul($D, $D, $T);
+        Math::GMPz::Rmpz_mod($D, $D, $n);
+
+        Math::GMPz::Rmpz_sub($g, $C, $D);
+        Math::GMPz::Rmpz_gcd($g, $g, $n);
+        _record_gcd_hit($g, $n, $seen_divisor, $factors);
+
+        Math::GMPz::Rmpz_add($g, $C, $D);
+        Math::GMPz::Rmpz_gcd($g, $g, $n);
+        _record_gcd_hit($g, $n, $seen_divisor, $factors);
+
+        # Unique square-free s for a given (r1, r2, p mod 2, q mod 2).
+        last;
+    }
+
+    return;
+}
+
 sub _extract_divisors {
     my ($n, $params, $seen_divisor) = @_;
 
-    my ($r1, $e1, $r2, $e2) = @$params;
+    my ($r1, $e1, $r2, $e2, $sign) = @$params;
+    $sign //= 0;    # -1: r1^e1 - r2^e2 == 0 (mod n), +1: r1^e1 + r2^e2 == 0 (mod n), 0: unknown
 
-    my @d1 = _divisors($e1);
-    my @d2 = _divisors($e2);
+    ($r1, $e1) = _reduce_power_base($r1, $e1);
+    ($r2, $e2) = _reduce_power_base($r2, $e2);
 
-    @d1 = map {
-        my $x = Math::GMPz::Rmpz_init();
-        Math::GMPz::Rmpz_pow_ui($x, $r1, $_);
-        $x;
-    } @d1;
-
-    @d2 = map {
-        my $y = Math::GMPz::Rmpz_init();
-        Math::GMPz::Rmpz_pow_ui($y, $r2, $_);
-        $y;
-    } @d2;
-
-    state $g = Math::GMPz::Rmpz_init_nobless();
+    state $g  = Math::GMPz::Rmpz_init_nobless();
+    state $g2 = Math::GMPz::Rmpz_init_nobless();
+    state $A  = Math::GMPz::Rmpz_init_nobless();
+    state $B  = Math::GMPz::Rmpz_init_nobless();
+    state $x  = Math::GMPz::Rmpz_init_nobless();
+    state $y  = Math::GMPz::Rmpz_init_nobless();
 
     my @factors;
 
-    foreach my $x (@d1) {
-        foreach my $y (@d2) {
-            foreach my $j (-1, 1) {
+    my $c1 = Math::GMPz::Rmpz_cmp_ui($r1, 1);
+    my $c2 = Math::GMPz::Rmpz_cmp_ui($r2, 1);
 
-                ($j == 1)
-                  ? Math::GMPz::Rmpz_sub($g, $x, $y)
-                  : Math::GMPz::Rmpz_add($g, $x, $y);
+    # r1 == 0 or r2 == 0: r^e == 0 (mod n) => check gcd(r, n)
+    if ($c1 < 0 or $c2 < 0) {
+        Math::GMPz::Rmpz_gcd($g, ($c1 < 0 ? $r2 : $r1), $n);
+        _record_gcd_hit($g, $n, $seen_divisor, \@factors);
+        return @factors;
+    }
 
-                Math::GMPz::Rmpz_gcd($g, $g, $n);
+    # r1 == 1 and r2 == 1: 1 ± 1 => only 2 can be non-trivial
+    if ($c1 == 0 and $c2 == 0) {
+        if (    $sign != -1
+            and Math::GMPz::Rmpz_even_p($n)
+            and Math::GMPz::Rmpz_cmp_ui($n, 2) > 0
+            and !$seen_divisor->{2}++) {
+            push @factors, Math::GMPz::Rmpz_init_set_ui(2);
+        }
+        return @factors;
+    }
 
-                if (    Math::GMPz::Rmpz_cmp_ui($g, 1) > 0
-                    and Math::GMPz::Rmpz_cmp($g, $n) < 0
-                    and !$seen_divisor->{Math::GMPz::Rmpz_get_str($g, 16)}++) {
-                    push @factors, Math::GMPz::Rmpz_init_set($g);
+    if ($c1 == 0) {
+        ($r1, $e1, $r2, $e2) = ($r2, $e2, $r1, $e1);
+        ($c1, $c2) = ($c2, $c1);
+    }
+
+    my $r2_is_one = ($c2 == 0);
+
+    if ($r2_is_one) {
+        $e2 = $e1;
+    }
+    elsif (Math::GMPz::Rmpz_cmp($r1, $r2) == 0) {
+
+        # r^e1 ± r^e2 = r^min(e1,e2) * (r^|e1-e2| ± 1)
+        Math::GMPz::Rmpz_gcd($g, $r1, $n);
+        _record_gcd_hit($g, $n, $seen_divisor, \@factors);
+
+        if ($e1 == $e2) {
+            if (    $sign != -1
+                and Math::GMPz::Rmpz_even_p($n)
+                and Math::GMPz::Rmpz_cmp_ui($n, 2) > 0
+                and !$seen_divisor->{2}++) {
+                push @factors, Math::GMPz::Rmpz_init_set_ui(2);
+            }
+            return @factors;
+        }
+
+        $e1        = ($e1 > $e2) ? ($e1 - $e2) : ($e2 - $e1);
+        $e2        = $e1;
+        $r2_is_one = 1;
+    }
+    else {
+        # Common factors of r1 and r2 divide r1^e1 ± r2^e2
+        Math::GMPz::Rmpz_gcd($g, $r1, $r2);
+        if (Math::GMPz::Rmpz_cmp_ui($g, 1) > 0) {
+            Math::GMPz::Rmpz_gcd($g2, $g, $n);
+            _record_gcd_hit($g2, $n, $seen_divisor, \@factors);
+
+            # When e1 == e2, divide out g to expose reduced relations (e.g. 6^14 + 3^14 -> 2^14 + 1).
+            if ($e1 == $e2) {
+                my $nr1 = Math::GMPz::Rmpz_init();
+                my $nr2 = Math::GMPz::Rmpz_init();
+                Math::GMPz::Rmpz_divexact($nr1, $r1, $g);
+                Math::GMPz::Rmpz_divexact($nr2, $r2, $g);
+                ($r1, $r2) = ($nr1, $nr2);
+
+                if (Math::GMPz::Rmpz_cmp_ui($r1, 1) == 0) {
+                    ($r1, $r2) = ($r2, $r1);
+                    $r2_is_one = 1;
+                }
+                elsif (Math::GMPz::Rmpz_cmp_ui($r2, 1) == 0) {
+                    $r2_is_one = 1;
                 }
             }
         }
     }
 
+    my ($u, $v) = ($e1, $e2);
+    ($u, $v) = ($v, $u % $v) while $v;
+    my $ge = $u;
+
+    return @factors if $ge <= 1;
+
+    # Generalized Aurifeuillean check (handles s = 2,3,5,6,7,10,11,13,14 & homogeneous pairs)
+    _aurifeuillean_factors($n, $r1, $e1, $r2, $e2, $ge, $sign, $r2_is_one, $seen_divisor, \@factors);
+
+    return @factors if $sign > 0 and ($ge & ($ge - 1)) == 0;    # A^(2^s) + B^(2^s)
+
+    Math::GMPz::Rmpz_powm_ui($A, $r1, $e1 / $ge, $n);
+    $r2_is_one || Math::GMPz::Rmpz_powm_ui($B, $r2, $e2 / $ge, $n);
+
+    for my $d (_divisors($ge)) {
+        next if $d == $ge;
+
+        my $q        = $ge / $d;
+        my $want_sub = ($sign <= 0) && ($d & 1);
+        my $want_add =
+            ($sign < 0) ? !($q & 1)
+          : ($sign > 0) ? ($q & 1)
+          :               1;
+
+        next unless $want_sub or $want_add;
+
+        if ($d == 1) {
+            Math::GMPz::Rmpz_set($x, $A);
+            $r2_is_one || Math::GMPz::Rmpz_set($y, $B);
+        }
+        else {
+            Math::GMPz::Rmpz_powm_ui($x, $A, $d, $n);
+            $r2_is_one || Math::GMPz::Rmpz_powm_ui($y, $B, $d, $n);
+        }
+
+        if ($want_sub) {
+            $r2_is_one
+              ? Math::GMPz::Rmpz_sub_ui($g, $x, 1)
+              : Math::GMPz::Rmpz_sub($g, $x, $y);
+            Math::GMPz::Rmpz_gcd($g, $g, $n);
+            _record_gcd_hit($g, $n, $seen_divisor, \@factors);
+        }
+
+        if ($want_add) {
+            $r2_is_one
+              ? Math::GMPz::Rmpz_add_ui($g, $x, 1)
+              : Math::GMPz::Rmpz_add($g, $x, $y);
+            Math::GMPz::Rmpz_gcd($g, $g, $n);
+            _record_gcd_hit($g, $n, $seen_divisor, \@factors);
+        }
+    }
+
     @factors;
+}
+
+sub _cop_divisors {
+    my ($n, $upto) = @_;
+
+    # Reduce perfect power n = r^e before touching any state variables
+    if (Math::GMPz::Rmpz_perfect_power_p($n)) {
+        my $e = _power_factor(Math::GMPz::Rmpz_init_set($n)) || 1;
+        if ($e > 1) {
+            my $r = Math::GMPz::Rmpz_init();
+            Math::GMPz::Rmpz_root($r, $n, $e);
+            return ($r, _cop_divisors($r, $upto));
+        }
+    }
+
+    my @params;
+    my @divisors;
+    my %seen_divisor;
+
+    _check_trivial_relations($n, \@params, \@divisors, \%seen_divisor);
+
+    my $n_bits = Math::GMPz::Rmpz_sizeinbase($n, 2);
+    my $limit  = (defined($upto) and $n_bits > $upto) ? $upto : $n_bits;
+
+    state $r      = Math::GMPz::Rmpz_init_nobless();
+    state $r_pow  = Math::GMPz::Rmpz_init_nobless();
+    state $km     = Math::GMPz::Rmpz_init_nobless();
+    state $km_pow = Math::GMPz::Rmpz_init_nobless();
+    state $kp     = Math::GMPz::Rmpz_init_nobless();
+    state $kp_pow = Math::GMPz::Rmpz_init_nobless();
+    state $k      = Math::GMPz::Rmpz_init_nobless();
+    state $u      = Math::GMPz::Rmpz_init_nobless();
+    state $z      = Math::GMPz::Rmpz_init_nobless();
+    state $g      = Math::GMPz::Rmpz_init_nobless();
+
+    my %seen_ke;
+    my $max_small_k = $limit + 1;
+
+    my $kp_fits = 0;
+    my $kp_ui   = 0;
+    my $r_ui    = 0;
+
+    # 1. Roots r = floor(n^(1/e)) for e in 2 .. limit, testing k = r, r-1, r+1.
+    for my $e (2 .. $limit) {
+        my $same_r = 0;
+
+        if ($e == 2) {
+            Math::GMPz::Rmpz_sqrtrem($r, $z, $n);
+            Math::GMPz::Rmpz_sub($r_pow, $n, $z);
+        }
+        else {
+            $kp_fits
+              ? Math::GMPz::Rmpz_mul_ui($r_pow, $r_pow, $r_ui)
+              : Math::GMPz::Rmpz_mul($r_pow, $r_pow, $r);
+
+            if (Math::GMPz::Rmpz_cmp($r_pow, $n) <= 0) {
+                Math::GMPz::Rmpz_sub($z, $n, $r_pow);
+                $same_r = 1;
+            }
+            else {
+                Math::GMPz::Rmpz_rootrem($r, $z, $n, $e);
+                Math::GMPz::Rmpz_sub($r_pow, $n, $z);
+            }
+        }
+
+        if (!$same_r) {
+            Math::GMPz::Rmpz_add_ui($kp, $r, 1);
+            $kp_fits = Math::GMPz::Rmpz_fits_ulong_p($kp);
+            if ($kp_fits) {
+                $kp_ui = Math::GMPz::Rmpz_get_ui($kp);
+                $r_ui  = $kp_ui - 1;
+            }
+        }
+
+        my $r_gt_1 = $kp_fits ? ($r_ui > 1) : (Math::GMPz::Rmpz_cmp_ui($r, 1) > 0);
+        my $r_gt_2 = $kp_fits ? ($r_ui > 2) : (Math::GMPz::Rmpz_cmp_ui($r, 2) > 0);
+
+        # Record only small bases that Loop 2 can generate (avoids Rmpz_get_str).
+        if ($kp_fits) {
+            $seen_ke{($r_ui - 1) . " $e"} = 1 if $r_ui >= 3  and ($r_ui - 1) <= $max_small_k;
+            $seen_ke{"$r_ui $e"}          = 1 if $r_ui >= 2  and $r_ui <= $max_small_k;
+            $seen_ke{"$kp_ui $e"}         = 1 if $kp_ui >= 2 and $kp_ui <= $max_small_k;
+        }
+
+        # j = 0 FIRST so $z still holds n - r^e from rootrem/sub.
+        if ($r_gt_1) {
+            if (Math::GMPz::Rmpz_sgn($z) == 0) {
+                _record_gcd_hit($r, $n, \%seen_divisor, \@divisors);
+            }
+            elsif (Math::GMPz::Rmpz_cmp_ui($z, 1) == 0) {
+                push @params, [Math::GMPz::Rmpz_init_set($r), $e, Math::GMPz::Rmpz_init_set_ui(1), $e, 1];
+            }
+            elsif (Math::GMPz::Rmpz_perfect_power_p($z)) {
+                _record_power_hit($z, $r, $e, 1, \@params);
+            }
+        }
+
+        # j = -1: k = r - 1 (guaranteed k^e < n).
+        if ($r_gt_2) {
+            if ($same_r) {
+                $kp_fits
+                  ? Math::GMPz::Rmpz_mul_ui($km_pow, $km_pow, $r_ui - 1)
+                  : Math::GMPz::Rmpz_mul($km_pow, $km_pow, $km);
+            }
+            elsif ($kp_fits) {
+                Math::GMPz::Rmpz_set_ui($km, $r_ui - 1);
+                Math::GMPz::Rmpz_ui_pow_ui($km_pow, $r_ui - 1, $e);
+            }
+            else {
+                Math::GMPz::Rmpz_sub_ui($km, $r, 1);
+                Math::GMPz::Rmpz_pow_ui($km_pow, $km, $e);
+            }
+
+            Math::GMPz::Rmpz_sub($z, $n, $km_pow);
+            if (Math::GMPz::Rmpz_cmp_ui($z, 1) == 0) {
+                push @params, [Math::GMPz::Rmpz_init_set($km), $e, Math::GMPz::Rmpz_init_set_ui(1), $e, 1];
+            }
+            elsif (Math::GMPz::Rmpz_perfect_power_p($z)) {
+                _record_power_hit($z, $km, $e, 1, \@params);
+            }
+        }
+
+        # j = +1: k = r + 1 (guaranteed k^e > n; check both u = k^e mod n and n - u).
+        if ($same_r) {
+            $kp_fits
+              ? Math::GMPz::Rmpz_mul_ui($kp_pow, $kp_pow, $kp_ui)
+              : Math::GMPz::Rmpz_mul($kp_pow, $kp_pow, $kp);
+            Math::GMPz::Rmpz_mod($kp_pow, $kp_pow, $n);
+        }
+        else {
+            Math::GMPz::Rmpz_powm_ui($kp_pow, $kp, $e, $n);
+        }
+
+        if (Math::GMPz::Rmpz_sgn($kp_pow) == 0) {
+            Math::GMPz::Rmpz_gcd($g, $kp, $n);
+            _record_gcd_hit($g, $n, \%seen_divisor, \@divisors);
+        }
+        else {
+            if (Math::GMPz::Rmpz_cmp_ui($kp_pow, 1) == 0) {
+                push @params, [Math::GMPz::Rmpz_init_set($kp), $e, Math::GMPz::Rmpz_init_set_ui(1), $e, -1];
+            }
+            elsif (Math::GMPz::Rmpz_perfect_power_p($kp_pow)) {
+                _record_power_hit($kp_pow, $kp, $e, -1, \@params);
+            }
+
+            Math::GMPz::Rmpz_sub($z, $n, $kp_pow);
+            if (Math::GMPz::Rmpz_cmp_ui($z, 1) == 0) {
+                push @params, [Math::GMPz::Rmpz_init_set($kp), $e, Math::GMPz::Rmpz_init_set_ui(1), $e, 1];
+            }
+            elsif (Math::GMPz::Rmpz_perfect_power_p($z)) {
+                _record_power_hit($z, $kp, $e, 1, \@params);
+            }
+        }
+    }
+
+    # 2. Small bases r in 2 .. limit with e = floor(log_r(n)), testing k = r-1, r, r+1.
+    for my $rv (2 .. $limit) {
+        my $e = __ilog__($n, $rv);
+        next if $e < 2;
+
+        for my $j (-1, 0, 1) {
+            my $kv = $rv + $j;
+            next if $kv < 2;
+            next if $seen_ke{"$kv $e"}++;
+
+            my $known_lt_n = ($j <= 0);
+            if (!$known_lt_n) {
+                Math::GMPz::Rmpz_set_ui($k, $kv);
+                $known_lt_n = (Math::GMPz::Rmpz_sizeinbase($k, 2) * $e < $n_bits);
+            }
+
+            if ($known_lt_n) {
+                Math::GMPz::Rmpz_ui_pow_ui($u, $kv, $e);
+                Math::GMPz::Rmpz_sub($z, $n, $u);
+
+                if (Math::GMPz::Rmpz_sgn($z) == 0) {
+                    Math::GMPz::Rmpz_set_ui($k, $kv);
+                    _record_gcd_hit($k, $n, \%seen_divisor, \@divisors);
+                }
+                elsif (Math::GMPz::Rmpz_cmp_ui($z, 1) == 0) {
+                    push @params, [Math::GMPz::Rmpz_init_set_ui($kv), $e, Math::GMPz::Rmpz_init_set_ui(1), $e, 1];
+                }
+                elsif (Math::GMPz::Rmpz_perfect_power_p($z)) {
+                    Math::GMPz::Rmpz_set_ui($k, $kv);
+                    _record_power_hit($z, $k, $e, 1, \@params);
+                }
+            }
+            else {
+                Math::GMPz::Rmpz_powm_ui($u, $k, $e, $n);
+
+                if (Math::GMPz::Rmpz_sgn($u) == 0) {
+                    Math::GMPz::Rmpz_gcd($g, $k, $n);
+                    _record_gcd_hit($g, $n, \%seen_divisor, \@divisors);
+                }
+                else {
+                    if (Math::GMPz::Rmpz_cmp_ui($u, 1) == 0) {
+                        push @params, [Math::GMPz::Rmpz_init_set_ui($kv), $e, Math::GMPz::Rmpz_init_set_ui(1), $e, -1];
+                    }
+                    elsif (Math::GMPz::Rmpz_perfect_power_p($u)) {
+                        _record_power_hit($u, $k, $e, -1, \@params);
+                    }
+
+                    Math::GMPz::Rmpz_sub($z, $n, $u);
+                    if (Math::GMPz::Rmpz_cmp_ui($z, 1) == 0) {
+                        push @params, [Math::GMPz::Rmpz_init_set_ui($kv), $e, Math::GMPz::Rmpz_init_set_ui(1), $e, 1];
+                    }
+                    elsif (Math::GMPz::Rmpz_perfect_power_p($z)) {
+                        _record_power_hit($z, $k, $e, 1, \@params);
+                    }
+                }
+            }
+        }
+    }
+
+    foreach my $args (@params) {
+        push @divisors, _extract_divisors($n, $args, \%seen_divisor);
+    }
+
+    @divisors;
+}
+
+sub _dop_divisors {
+    my ($n, $upto) = @_;
+
+    # Reduce perfect power n = r^e before touching any state variables
+    if (Math::GMPz::Rmpz_perfect_power_p($n)) {
+        my $e = _power_factor(Math::GMPz::Rmpz_init_set($n)) || 1;
+        if ($e > 1) {
+            my $r = Math::GMPz::Rmpz_init();
+            Math::GMPz::Rmpz_root($r, $n, $e);
+            return ($r, _dop_divisors($r, $upto));
+        }
+    }
+
+    my @params;
+    my @divisors;
+    my %seen_divisor;
+
+    _check_trivial_relations($n, \@params, \@divisors, \%seen_divisor);
+
+    my $n_bits = Math::GMPz::Rmpz_sizeinbase($n, 2);
+    my $limit  = (defined($upto) and $n_bits > $upto) ? $upto : $n_bits;
+
+    state $t     = Math::GMPz::Rmpz_init_nobless();
+    state $t_pow = Math::GMPz::Rmpz_init_nobless();
+    state $u     = Math::GMPz::Rmpz_init_nobless();
+    state $u_pow = Math::GMPz::Rmpz_init_nobless();
+    state $dx    = Math::GMPz::Rmpz_init_nobless();
+
+    my $u_fits = 0;
+    my $u_ui   = 0;
+    my $t_ui   = 0;
+
+    for my $e1 (2 .. $limit) {
+        my $same_t = 0;
+
+        if ($e1 == 2) {
+            Math::GMPz::Rmpz_sqrtrem($t, $dx, $n);
+            Math::GMPz::Rmpz_sub($t_pow, $n, $dx);
+        }
+        else {
+            $u_fits
+              ? Math::GMPz::Rmpz_mul_ui($t_pow, $t_pow, $t_ui)
+              : Math::GMPz::Rmpz_mul($t_pow, $t_pow, $t);
+
+            if (Math::GMPz::Rmpz_cmp($t_pow, $n) <= 0) {
+                Math::GMPz::Rmpz_sub($dx, $n, $t_pow);
+                $same_t = 1;
+            }
+            else {
+                Math::GMPz::Rmpz_rootrem($t, $dx, $n, $e1);
+                Math::GMPz::Rmpz_sub($t_pow, $n, $dx);
+            }
+        }
+
+        if ($same_t) {
+            $u_fits
+              ? Math::GMPz::Rmpz_mul_ui($u_pow, $u_pow, $u_ui)
+              : Math::GMPz::Rmpz_mul($u_pow, $u_pow, $u);
+        }
+        else {
+            Math::GMPz::Rmpz_add_ui($u, $t, 1);
+            $u_fits = Math::GMPz::Rmpz_fits_ulong_p($u);
+            if ($u_fits) {
+                $u_ui = Math::GMPz::Rmpz_get_ui($u);
+                $t_ui = $u_ui - 1;
+                Math::GMPz::Rmpz_ui_pow_ui($u_pow, $u_ui, $e1);
+            }
+            else {
+                Math::GMPz::Rmpz_pow_ui($u_pow, $u, $e1);
+            }
+        }
+
+        # Sum of powers: t^e1 + dx = n (sign = +1). Skip t == 1 (n - 1 already checked).
+        if ($u_fits ? ($t_ui > 1) : (Math::GMPz::Rmpz_cmp_ui($t, 1) > 0)) {
+            if (Math::GMPz::Rmpz_sgn($dx) == 0) {
+                _record_gcd_hit($t, $n, \%seen_divisor, \@divisors);
+            }
+            elsif (Math::GMPz::Rmpz_cmp_ui($dx, 1) == 0) {
+                push @params, [Math::GMPz::Rmpz_init_set($t), $e1, Math::GMPz::Rmpz_init_set_ui(1), $e1, 1];
+            }
+            elsif (Math::GMPz::Rmpz_perfect_power_p($dx)) {
+                _record_power_hit($dx, $t, $e1, 1, \@params);
+            }
+        }
+
+        # Difference of powers: u^e1 - dx = n (sign = -1). u^e1 > n is guaranteed.
+        Math::GMPz::Rmpz_sub($dx, $u_pow, $n);
+        if (Math::GMPz::Rmpz_cmp_ui($dx, 1) == 0) {
+            push @params, [Math::GMPz::Rmpz_init_set($u), $e1, Math::GMPz::Rmpz_init_set_ui(1), $e1, -1];
+        }
+        elsif (Math::GMPz::Rmpz_perfect_power_p($dx)) {
+            _record_power_hit($dx, $u, $e1, -1, \@params);
+        }
+    }
+
+    foreach my $args (@params) {
+        push @divisors, _extract_divisors($n, $args, \%seen_divisor);
+    }
+
+    @divisors;
 }
 
 # Congruence of powers factorization method
@@ -31267,68 +31938,7 @@ sub cop_factor {
     Math::GMPz::Rmpz_cmp_ui($n, 1) > 0
       or return _array();
 
-    my @congr_powers_params;
-
-    my $process = sub {
-        my ($root, $e) = @_;
-
-        for my $j (-1, 0, 1) {
-
-            my $k = Math::GMPz::Rmpz_init();
-            my $u = Math::GMPz::Rmpz_init();
-
-            ($j < 0)
-              ? Math::GMPz::Rmpz_sub_ui($k, $root, CORE::abs($j))
-              : Math::GMPz::Rmpz_add_ui($k, $root, $j);
-
-            Math::GMPz::Rmpz_powm_ui($u, $k, $e, $n);
-
-            foreach my $z ($u, $n - $u) {
-
-                if (Math::GMPz::Rmpz_perfect_power_p($z)) {
-
-                    my $t = _power_factor($z) || 1;
-
-                    if ($t > 1) {
-                        my $r = Math::GMPz::Rmpz_init();
-                        Math::GMPz::Rmpz_root($r, $z, $t);
-                        push @congr_powers_params, [$r, $t, $k, $e];
-                    }
-                }
-            }
-        }
-    };
-
-    my $n_log2 = Math::GMPz::Rmpz_sizeinbase($n, 2);
-
-    if (defined($upto) and $n_log2 > $upto) {
-        $n_log2 = $upto;
-    }
-
-    my @range = CORE::reverse(2 .. $n_log2);
-
-    for my $e (@range) {
-        my $r = Math::GMPz::Rmpz_init();
-        Math::GMPz::Rmpz_root($r, $n, $e);
-        $process->($r, $e);
-    }
-
-    for my $r (@range) {
-        my $e = __ilog__($n, $r);
-        $process->(Math::GMPz::Rmpz_init_set_ui($r), $e);
-    }
-
-    my %seen_param;
-    @congr_powers_params = grep { !$seen_param{join(' ', @$_)}++ } @congr_powers_params;
-
-    my @divisors;
-    my %seen_divisor;
-
-    foreach my $args (@congr_powers_params) {
-        push @divisors, _extract_divisors($n, $args, \%seen_divisor);
-    }
-
-    (bless \$n)->gcd_factors(_array([map { bless \$_ } @divisors]));
+    (bless \$n)->gcd_factors(_array([map { bless \$_ } _cop_divisors($n, $upto)]));
 }
 
 # Difference of powers factorization method
@@ -31338,77 +31948,14 @@ sub dop_factor {
     $n = _any2mpz($$n) // return _array();
 
     if (defined($upto)) {
+        ref($upto) eq __PACKAGE__ or _valid(\$upto);
         $upto = _any2ui($$upto) || return _array([_set_int($n)]);
     }
 
     Math::GMPz::Rmpz_cmp_ui($n, 1) > 0
       or return _array();
 
-    my @diff_powers_params;
-
-    my $diff_power_check = sub {
-        my ($r1, $e1) = @_;
-
-        # u = r1^e1
-        state $u = Math::GMPz::Rmpz_init_nobless();
-        Math::GMPz::Rmpz_pow_ui($u, $r1, $e1);
-
-        # dx = abs(u - n)
-        state $dx = Math::GMPz::Rmpz_init_nobless();
-        Math::GMPz::Rmpz_sub($dx, $u, $n);
-        Math::GMPz::Rmpz_abs($dx, $dx);
-
-        if (Math::GMPz::Rmpz_perfect_power_p($dx)) {
-
-            my $e2 = _power_factor(Math::GMPz::Rmpz_init_set($dx)) || 1;
-            my $r2 = Math::GMPz::Rmpz_init();
-
-            Math::GMPz::Rmpz_root($r2, $dx, $e2);
-            push @diff_powers_params, [$r1, $e1, $r2, $e2];
-        }
-    };
-
-    my $n_log2 = Math::GMPz::Rmpz_sizeinbase($n, 2);
-
-    if (defined($upto) and $n_log2 > $upto) {
-        $n_log2 = $upto;
-    }
-
-    my @range = CORE::reverse(2 .. $n_log2);
-
-    # Sum and difference of powers of the form a^k ± b^k, where a and b are small.
-    if (0) {
-        foreach my $k (@range) {
-
-            my $t  = __ilog__($n, $k);
-            my $r1 = Math::GMPz::Rmpz_init_set_ui($k);
-
-            $diff_power_check->($r1, $t);        # sum of powers
-            $diff_power_check->($r1, $t + 1);    # difference of powers
-        }
-    }
-
-    # Sum and difference of powers of the form a^k ± b^k, where a and b are large.
-    foreach my $e1 (@range) {
-
-        my $t = Math::GMPz::Rmpz_init();
-        my $u = Math::GMPz::Rmpz_init();
-
-        Math::GMPz::Rmpz_root($t, $n, $e1);
-        Math::GMPz::Rmpz_add_ui($u, $t, 1);
-
-        $diff_power_check->($t, $e1);    # sum of powers
-        $diff_power_check->($u, $e1);    # difference of powers
-    }
-
-    my @divisors;
-    my %seen_divisor;
-
-    foreach my $args (@diff_powers_params) {
-        push @divisors, _extract_divisors($n, $args, \%seen_divisor);
-    }
-
-    (bless \$n)->gcd_factors(_array([map { bless \$_ } @divisors]));
+    (bless \$n)->gcd_factors(_array([map { bless \$_ } _dop_divisors($n, $upto)]));
 }
 
 # "Fermat's Little Theorem" factorization method
