@@ -30782,39 +30782,185 @@ sub lucas_factor {
 
 *lucas_miller_factor = \&lucas_factor;
 
+my @_FERMAT_C8 = (0, 0, 0, 2, 0, 1, 0, 3, 0, 1, 0, 2, 0, 0, 0, 3);
+my @_FERMAT_C3 = (2, 1, 0, 1, 1, 0, 1, 1, 0);
+my @_FERMAT_C5 = (0, 2, 3, 4, 5, 1, 2, 3, 4, 5, 1, 2, 3, 4, 5, 1, 2, 3, 4, 5, 1, 2, 3, 4, 5);
+
+my @_FERMAT_Q8 = ([1, 7], [3, 5], [2, 6], [0, 4]);
+my @_FERMAT_Q3 = ([0], [1, 2], [0, 1, 2]);
+my @_FERMAT_Q5 = ([0, 1, 2, 3, 4], [1, 2, 3, 4], [0, 1, 4], [1, 4], [2, 3], [0, 2, 3]);
+
+my %_FERMAT_WHEEL;
+
+sub _fermat_wheel {
+    my ($c8, $c3, $c5) = @_;
+    my $key = ($c8 << 5) | ($c3 << 3) | $c5;
+
+    return $_FERMAT_WHEEL{$key} //= do {
+        my %ok3 = map { $_ => 1 } @{$_FERMAT_Q3[$c3]};
+        my %ok5 = map { $_ => 1 } @{$_FERMAT_Q5[$c5]};
+
+        my @valid;
+        my ($a, $b) = @{$_FERMAT_Q8[$c8]};
+        for (my $base = 0 ; $base < 120 ; $base += 8) {
+            for my $r ($base + $a, $base + $b) {
+                push @valid, $r if $ok3{$r % 3} && $ok5{$r % 5};
+            }
+        }
+
+        my $nv = @valid;
+        my (@steps, @incs, @skips, @start_idx);
+
+        for my $i (0 .. $nv - 2) {
+            push @steps, $valid[$i + 1] - $valid[$i];
+        }
+        push @steps, 120 + $valid[0] - $valid[-1];
+
+        for my $i (0 .. $nv - 1) {
+            push @incs, $steps[$i] + $steps[($i + 1) % $nv];
+        }
+
+        my $j = 0;
+        for my $r (0 .. 119) {
+            ++$j if $j < $nv && $valid[$j] < $r;
+            if ($j < $nv) {
+                $skips[$r]     = $valid[$j] - $r;
+                $start_idx[$r] = $j;
+            }
+            else {
+                $skips[$r]     = 120 + $valid[0] - $r;
+                $start_idx[$r] = 0;
+            }
+        }
+
+        [\@steps, \@incs, \@skips, \@start_idx];
+    };
+}
+
+sub _fermat_pair {
+    my ($n, $p, $q) = @_;
+
+    Math::GMPz::Rmpz_sqrt($q, $q);
+
+    my $r1 = Math::GMPz::Rmpz_init();
+    Math::GMPz::Rmpz_sub($r1, $p, $q);
+
+    Math::GMPz::Rmpz_cmp_ui($r1, 1) == 0
+      and return _array([_set_int($n)]);
+
+    Math::GMPz::Rmpz_add($p, $p, $q);
+    _array([bless(\$r1), bless(\$p)]);
+}
+
 sub fermat_factor {
     my ($n, $k) = @_;
 
     $n = _any2mpz($$n) // return _array();
-    $k = defined($k) ? do { ref($k) eq __PACKAGE__ or _valid(\$k); _any2ui($$k) || return _array([_set_int($n)]) } : 1e4;
 
     Math::GMPz::Rmpz_cmp_ui($n, 1) > 0
       or return _array();
 
-    my $p = Math::GMPz::Rmpz_init();    # p = floor(sqrt(n))
-    my $q = Math::GMPz::Rmpz_init();    # q = p^2 - n
+    $k = defined($k)
+      ? do {
+        ref($k) eq __PACKAGE__ or _valid(\$k);
+        _any2ui($$k) || return _array([_set_int($n)]);
+      }
+      : 1e4;
 
+    # Handle even n in O(1); also prevents wasting k iterations when n == 2 (mod 4)
+    if (Math::GMPz::Rmpz_even_p($n)) {
+        Math::GMPz::Rmpz_cmp_ui($n, 2) == 0
+          and return _array([_set_int($n)]);
+
+        my $r1 = Math::GMPz::Rmpz_init_set_ui(2);
+        my $r2 = Math::GMPz::Rmpz_init();
+        Math::GMPz::Rmpz_divexact_ui($r2, $n, 2);
+        return _array([bless(\$r1), bless(\$r2)]);
+    }
+
+    my $p = Math::GMPz::Rmpz_init();    # floor(sqrt(n))
+    my $q = Math::GMPz::Rmpz_init();    # remainder n - p^2
     Math::GMPz::Rmpz_sqrtrem($p, $q, $n);
+
+    # Exact square: n = p * p
+    if (Math::GMPz::Rmpz_sgn($q) == 0) {
+        my $r = Math::GMPz::Rmpz_init_set($p);
+        return _array([bless(\$p), bless(\$r)]);
+    }
+
+    # Test p = ceil(sqrt(n)) = floor(sqrt(n)) + 1 before wheel setup
     Math::GMPz::Rmpz_neg($q, $q);
+    Math::GMPz::Rmpz_addmul_ui($q, $p, 2);
+    Math::GMPz::Rmpz_add_ui($q, $q, 1);
+    Math::GMPz::Rmpz_add_ui($p, $p, 1);
 
-    foreach my $j (1 .. $k) {
+    if (Math::GMPz::Rmpz_perfect_square_p($q)) {
+        return _fermat_pair($n, $p, $q);
+    }
 
-        Math::GMPz::Rmpz_addmul_ui($q, $p, 2);
+    my $rem = $k - 1;
+    $rem or return _array([_set_int($n)]);
 
-        Math::GMPz::Rmpz_add_ui($q, $q, 1);
-        Math::GMPz::Rmpz_add_ui($p, $p, 1);
+    # Smallest nontrivial odd factor is >= 3, so p <= floor((n + 9) / 6)
+    my $u = Math::GMPz::Rmpz_init();
+    Math::GMPz::Rmpz_add_ui($u, $n, 9);
+    Math::GMPz::Rmpz_sub_ui($u, $u, Math::GMPz::Rmpz_fdiv_ui($u, 6));
+    Math::GMPz::Rmpz_divexact_ui($u, $u, 6);
+    Math::GMPz::Rmpz_sub($u, $u, $p);
+
+    Math::GMPz::Rmpz_sgn($u) < 0
+      and return _array([_set_int($n)]);
+
+    if (Math::GMPz::Rmpz_cmp_ui($u, $rem) < 0) {
+        $rem = Math::GMPz::Rmpz_get_ui($u);
+    }
+
+    # Sieve p (mod 120) via quadratic-residue constraints mod 16, mod 9, and mod 25
+    my $c8 = $_FERMAT_C8[Math::GMPz::Rmpz_get_ui($n) & 15];
+    my $c3 = $_FERMAT_C3[Math::GMPz::Rmpz_fdiv_ui($n, 9)];
+    my $c5 = $_FERMAT_C5[Math::GMPz::Rmpz_fdiv_ui($n, 25)];
+
+    my ($steps, $incs, $skips, $start_idx) = @{_fermat_wheel($c8, $c3, $c5)};
+
+    my $r_mod = Math::GMPz::Rmpz_fdiv_ui($p, 120);
+    my $skip  = $skips->[$r_mod];
+    my $idx   = $start_idx->[$r_mod];
+
+    if ($skip) {
+        $skip > $rem and return _array([_set_int($n)]);
+        $rem -= $skip;
+
+        Math::GMPz::Rmpz_addmul_ui($q, $p, $skip << 1);
+        Math::GMPz::Rmpz_add_ui($q, $q, $skip * $skip);
+        Math::GMPz::Rmpz_add_ui($p, $p, $skip);
 
         if (Math::GMPz::Rmpz_perfect_square_p($q)) {
-            Math::GMPz::Rmpz_sqrt($q, $q);
-
-            my $r1 = Math::GMPz::Rmpz_init();
-            my $r2 = Math::GMPz::Rmpz_init();
-
-            Math::GMPz::Rmpz_sub($r1, $p, $q);
-            Math::GMPz::Rmpz_add($r2, $p, $q);
-
-            return _array([bless(\$r1), bless(\$r2)]);
+            return _fermat_pair($n, $p, $q);
         }
+    }
+
+    # Maintain u = 2*p_curr + s so each step computes:
+    #   q += s * u       (=> q = (p_curr + s)^2 - n)
+    #   u += s + s_next
+    Math::GMPz::Rmpz_mul_2exp($u, $p, 1);
+    my $s = $steps->[$idx];
+    Math::GMPz::Rmpz_add_ui($u, $u, $s);
+
+    my $nsteps = scalar(@$steps);
+
+    while ($rem >= $s) {
+        $rem -= $s;
+        Math::GMPz::Rmpz_addmul_ui($q, $u, $s);
+
+        if (Math::GMPz::Rmpz_perfect_square_p($q)) {
+            Math::GMPz::Rmpz_add_ui($u, $u, $s);
+            Math::GMPz::Rmpz_fdiv_q_2exp($p, $u, 1);
+            return _fermat_pair($n, $p, $q);
+        }
+
+        Math::GMPz::Rmpz_add_ui($u, $u, $incs->[$idx]);
+        $idx = 0 if ++$idx == $nsteps;
+        $s   = $steps->[$idx];
     }
 
     _array([_set_int($n)]);
