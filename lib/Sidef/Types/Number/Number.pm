@@ -44336,795 +44336,217 @@ sub is_cyclic {    # OEIS: A003277
     (Math::Prime::Util::GMP::gcd($nstr, Math::Prime::Util::GMP::totient($nstr)) eq '1') ? $TRUE : $FALSE;
 }
 
-# Bit-width-safe ceiling for native UV arithmetic with Rmpz_divisible_ui_p / Rmpz_set_si:
-# <= 10^15 - 1 on 64-bit GMP (exact in UV, IV, and IEEE-754 NV) and <= 10^9 - 1 on 32-bit GMP.
-my $SAFE_UI_LEN = (ULONG_MAX > 0xffffffff) ? 15                  : 9;
-my $SAFE_UI_MAX = (ULONG_MAX > 0xffffffff) ? 999_999_999_999_999 : 999_999_999;
+sub _check_small_factors {
+    my ($rem_ref, $omega_ref, $check_prime, $from, $left, $right) = @_;
 
-sub _set_signed_mpz {
-    my ($dst, $val) = @_;
-
-    if (ref($val) eq 'Math::GMPz') {
-        Math::GMPz::Rmpz_set($dst, $val);
-    }
-    elsif (!ref($val) && CORE::length("$val") <= $SAFE_UI_LEN && $val >= -$SAFE_UI_MAX && $val <= $SAFE_UI_MAX) {
-        Math::GMPz::Rmpz_set_si($dst, $val);
-    }
-    else {
-        Math::GMPz::Rmpz_set_str($dst, "$val", 10);
-    }
-}
-
-# Parse a Perl scalar or Math::GMPz into a blessed (auto-freed) signed Math::GMPz.
-sub _to_signed_mpz {
-    my ($val) = @_;
-
-    return $val  if ref($val) eq 'Math::GMPz';
-    return undef if ref($val) || !defined($val);
-
-    my $s = "$val";
-    return undef unless $s =~ /\A-?[0-9]+\z/;
-
-    my $z = Math::GMPz::Rmpz_init();
-    Math::GMPz::Rmpz_set_str($z, $s, 10);
-    return $z;
-}
-
-# Strip an odd prime power factor $p^$e from $rem_z and return $e.
-sub _strip_prime_ui {
-    my ($rem_z, $p) = @_;
-
-    return 0 unless Math::GMPz::Rmpz_divisible_ui_p($rem_z, $p);
-
-    my $e = 0;
-    do {
-        Math::GMPz::Rmpz_divexact_ui($rem_z, $rem_z, $p);
-        ++$e;
-    } while (Math::GMPz::Rmpz_divisible_ui_p($rem_z, $p));
-
-    return $e;
-}
-
-# Run adaptive trial division on $$rem_ref and feed discovered factors to $check_prime.
-# Returns 1 (verified), 0 (rejected), or undef (inconclusive, $$rem_ref updated to cofactor).
-sub _verify_small_prime_factors {
-    my ($rem_ref, $omega_ref, $big_omega_ref, $min_omega, $min_big_omega, $check_prime, $from, $left, $right) = @_;
-    $from  //= 100;
+    $from  //= 3;
     $left  //= 1e5;
     $right //= 1e6;
 
     my ($r, @factors) = _adaptive_trial_factor($$rem_ref, $from, $left, $right);
 
     if (@factors) {
-        $check_prime->($_, 1) || return 0 for @factors;
+        $check_prime->($_) || return 0 for @factors;
+        $$omega_ref += @factors;
 
         if (Math::GMPz::Rmpz_cmp_ui($r, 1) == 0) {
-            return ($$omega_ref >= $min_omega && $$big_omega_ref >= $min_big_omega) ? 1 : 0;
+            return ($$omega_ref >= 3) ? 1 : 0;
         }
         elsif (Math::GMPz::Rmpz_sizeinbase($r, 2) <= SMALL_NUMBER_MAX_BITS) {
             my @rest = _factor($r);
-            $check_prime->($_, 1) || return 0 for @rest;
-            return ($$omega_ref >= $min_omega && $$big_omega_ref >= $min_big_omega) ? 1 : 0;
+            $check_prime->($_) || return 0 for @rest;
+            $$omega_ref += @rest;
+            return ($$omega_ref >= 3) ? 1 : 0;
         }
 
         $$rem_ref = $r;
     }
 
-    return undef;
+    return undef;    # inconclusive
 }
 
-# Breadth-first factor verification over initial [factor, multiplicity] pairs.
-# Deduplicates repeated composites, short-circuits perfect powers/squares, and
-# escalates through @$methods_ref before falling back to _factor().
-sub _verify_factor_queue {
-    my ($remainder, $init_pairs, $omega_ref, $big_omega_ref, $min_omega, $min_big_omega, $check_prime, $methods_ref, $squarefree) = @_;
+sub _check_heavy_factors {
+    my ($remainder, $factors_ref, $omega_ref, $check_prime, $methods_ref) = @_;
 
-    my @queue = @$init_pairs;
+    my @queue = @$factors_ref;
 
-    if (   @queue == 1
-        && $queue[0][1] == 1
-        && !_is_prob_prime($queue[0][0])
-        && Math::GMPz::Rmpz_sizeinbase($remainder, 10) > SPECIAL_FACTORS_MIN) {
-
-        my $q0 = _any2mpz($queue[0][0]);
-        if ($squarefree && Math::GMPz::Rmpz_perfect_power_p($q0)) {
-            return 0;
-        }
-        if ($squarefree || !Math::GMPz::Rmpz_perfect_square_p($q0)) {
-            @queue = map { [$$_, 1] } @{_set_int($remainder)->special_factors};
-        }
+    if (@queue == 1 && Math::GMPz::Rmpz_sizeinbase($remainder, 10) > SPECIAL_FACTORS_MIN) {
+        @queue = map { $$_ } @{_set_int($remainder)->special_factors};
     }
 
     my @methods    = (@$methods_ref, sub { _factor($_[0]) });
     my $method_idx = 0;
 
     while (@queue) {
-        my (%comp_mult, @comp_order);
+        my (%seen_comp, @composites);
 
-        foreach my $entry (@queue) {
-            my ($f, $mult) = @$entry;
-
+        foreach my $f (@queue) {
             if (_is_prob_prime($f)) {
-                $check_prime->($f, $mult) || return 0;
-                next;
-            }
-
-            my $key = "$f";
-            if (exists $comp_mult{$key}) {
-                return 0 if $squarefree;
-                $comp_mult{$key} += $mult;
+                $check_prime->($f) || return 0;
+                ++$$omega_ref;
             }
             else {
-                return 0 if $squarefree && $mult > 1;
-                $comp_mult{$key} = $mult;
-                push @comp_order, $f;
+                # Reject repeated composite factors within the same pass (not squarefree)
+                return 0 if $seen_comp{$f}++;
+                push @composites, $f;
             }
         }
 
-        last unless @comp_order;
+        last unless @composites;
+        return 0 if $method_idx > $#methods;
 
-        my (@next_queue, @to_factor);
-        foreach my $f (@comp_order) {
-            my $m  = $comp_mult{"$f"};
-            my $fz = _any2mpz($f);
-
-            if ($squarefree) {
-                return 0 if Math::GMPz::Rmpz_perfect_power_p($fz);
-            }
-            elsif (Math::GMPz::Rmpz_perfect_square_p($fz)) {
-                my $root = Math::GMPz::Rmpz_init();
-                Math::GMPz::Rmpz_sqrt($root, $fz);
-                push @next_queue, [$root, $m * 2];
-                next;
-            }
-
-            push @to_factor, [$fz, $m];
-        }
-
-        if (@to_factor) {
-            return 0 if $method_idx > $#methods;
-            my $method = $methods[$method_idx++];
-
-            foreach my $pair (@to_factor) {
-                my ($fz, $m) = @$pair;
-                push @next_queue, map { [$_, $m] } $method->($fz);
-            }
-        }
-
-        @queue = @next_queue;
+        my $method = $methods[$method_idx++];
+        @queue = map { $method->($_) } @composites;
     }
 
-    return ($$omega_ref >= $min_omega && $$big_omega_ref >= $min_big_omega) ? 1 : 0;
+    return ($$omega_ref >= 3) ? 1 : 0;
 }
 
-# For an odd prime power p^e | m in a k-Knödel test, λ(p^e) = p^(e-1)*(p-1) | (m - k).
-# Since p^e | m, p^(e-1) | (m - k) <=> p^(e-1) | k. Consumes the newly required powers of p from $k_rem.
-# (Prime p = 2 is handled directly in O(1) via Rmpz_scan1 before odd factoring begins.)
-sub _consume_knodel_prime_power {
-    my ($k_rem, $p, $old_e, $new_e) = @_;
+# Unified Korselt-like verifier:
+#   Carmichael:        ($min=561,  $sign=-1, $halve=0) => p-1 | n-1
+#   Absolute Euler:    ($min=1729, $sign=-1, $halve=1) => p-1 | (n-1)/2
+#   Lucas-Carmichael:  ($min=399,  $sign=+1, $halve=0) => p+1 | n+1
+sub _is_korselt_number {
+    my ($n, $min_val, $sign, $halve, $primes_out) = @_;
 
-    my $need = ($old_e == 0) ? ($new_e - 1) : ($new_e - $old_e);
-    return 1 if $need <= 0;
+    Math::GMPz::Rmpz_odd_p($n) or return 0;
+    return 0 if $halve && Math::GMPz::Rmpz_tstbit($n, 1);    # require n == 1 (mod 4)
+    Math::GMPz::Rmpz_cmp_ui($n, $min_val) >= 0 or return 0;
 
-    if (ref($p) eq 'Math::GMPz') {
-        my $p_bits = Math::GMPz::Rmpz_sizeinbase($p, 2);
-        return 0 if Math::GMPz::Rmpz_sizeinbase($k_rem, 2) <= $need * ($p_bits - 1);
+    state $target         = Math::GMPz::Rmpz_init();
+    state $tmp            = Math::GMPz::Rmpz_init();
+    state $max_rand_prime = CORE::int(CORE::sqrt(ULONG_MAX)) - 1;
 
-        for (1 .. $need) {
-            Math::GMPz::Rmpz_divisible_p($k_rem, $p) || return 0;
-            Math::GMPz::Rmpz_divexact($k_rem, $k_rem, $p);
-        }
-    }
-    elsif (FAST_MODE && CORE::length("$p") <= $SAFE_UI_LEN) {
-
-        # For any odd prime p >= 3, p^need > 2^need, so k_rem must have > need bits.
-        return 0 if Math::GMPz::Rmpz_sizeinbase($k_rem, 2) <= $need;
-
-        for (1 .. $need) {
-            Math::GMPz::Rmpz_divisible_ui_p($k_rem, $p) || return 0;
-            Math::GMPz::Rmpz_divexact_ui($k_rem, $k_rem, $p);
-        }
+    if ($sign < 0) {
+        Math::GMPz::Rmpz_sub_ui($target, $n, 1);
+        Math::GMPz::Rmpz_div_2exp($target, $target, 1) if $halve;
     }
     else {
-        state $p_tmp = Math::GMPz::Rmpz_init_nobless();
-        Math::GMPz::Rmpz_set_str($p_tmp, "$p", 10);
-        my $p_bits = Math::GMPz::Rmpz_sizeinbase($p_tmp, 2);
-        return 0 if Math::GMPz::Rmpz_sizeinbase($k_rem, 2) <= $need * ($p_bits - 1);
-
-        for (1 .. $need) {
-            Math::GMPz::Rmpz_divisible_p($k_rem, $p_tmp) || return 0;
-            Math::GMPz::Rmpz_divexact($k_rem, $k_rem, $p_tmp);
-        }
+        Math::GMPz::Rmpz_add_ui($target, $n, 1);
     }
 
-    return 1;
-}
-
-# Verify (p + shift_z) > 0 and (p + shift_z) | target for an odd prime p >= 3.
-sub _check_divisor_for_prime {
-    my ($target, $p, $shift_z, $shift_sgn, $shift_abs, $tmp) = @_;
-
-    if (FAST_MODE && !ref($p) && defined($shift_abs) && CORE::length("$p") <= $SAFE_UI_LEN) {
-        if ($shift_sgn < 0) {
-            return 0 if $p <= $shift_abs;
-            return Math::GMPz::Rmpz_divisible_ui_p($target, $p - $shift_abs) ? 1 : 0;
-        }
-        elsif ($shift_sgn > 0 && $shift_abs <= $SAFE_UI_MAX - $p) {
-            return Math::GMPz::Rmpz_divisible_ui_p($target, $p + $shift_abs) ? 1 : 0;
-        }
-    }
-
-    if (ref($p) eq 'Math::GMPz') {
-        Math::GMPz::Rmpz_add($tmp, $p, $shift_z);
-    }
-    else {
-        Math::GMPz::Rmpz_set_str($tmp, "$p", 10);
-        Math::GMPz::Rmpz_add($tmp, $tmp, $shift_z);
-    }
-
-    return 0 if Math::GMPz::Rmpz_sgn($tmp) <= 0;
-    return Math::GMPz::Rmpz_divisible_p($target, $tmp) ? 1 : 0;
-}
-
-# Unified generalized Korselt criterion checker for Math::GMPz $n:
-#   For every prime power p^e || n: (p + divisor_shift) > 0 and (p + divisor_shift) | target,
-#   where target = (n + target_shift) / (halve ? 2 : 1) (with target_shift = -knodel_k if knodel_k is set).
-sub _is_generalized_korselt {
-    my ($n, $opts) = @_;
-
-    my $min_val       = $opts->{min_val}       // 561;
-    my $target_shift  = $opts->{target_shift}  // -1;
-    my $div_shift     = $opts->{divisor_shift} // -1;
-    my $halve         = $opts->{halve}         // 0;
-    my $odd_only      = $opts->{odd_only}      // 1;
-    my $squarefree    = $opts->{squarefree}    // 1;
-    my $min_omega     = $opts->{min_omega}     // 3;
-    my $min_big_omega = $opts->{min_big_omega} // 3;
-    my $knodel_k      = $opts->{knodel_k};
-    my $primes_out    = $opts->{primes_out};
-
-    return 0 if Math::GMPz::Rmpz_cmp_ui($n, $min_val) < 0;
-    return 0 if $odd_only && Math::GMPz::Rmpz_even_p($n);
-
-    # halve => 1 requires n == 1 (mod 4) so (n - 1)/2 is even and divisible by every (p - 1).
-    return 0 if $halve    && (!Math::GMPz::Rmpz_odd_p($n) || Math::GMPz::Rmpz_tstbit($n, 1));
-    return 0 if $knodel_k && Math::GMPz::Rmpz_cmp($n, $knodel_k) <= 0;
-
-    state $target  = Math::GMPz::Rmpz_init_nobless();
-    state $shift_z = Math::GMPz::Rmpz_init_nobless();
-    state $k_rem   = Math::GMPz::Rmpz_init_nobless();
-    state $tmp     = Math::GMPz::Rmpz_init_nobless();
-
-    _set_signed_mpz($shift_z, $div_shift);
-
-    my $shift_sgn = Math::GMPz::Rmpz_sgn($shift_z);
-    my $shift_abs;
-    if (Math::GMPz::Rmpz_cmpabs_ui($shift_z, ULONG_MAX) <= 0) {
-        if ($shift_sgn < 0) {
-            Math::GMPz::Rmpz_abs($tmp, $shift_z);
-            $shift_abs = Math::GMPz::Rmpz_get_ui($tmp);
-        }
-        else {
-            $shift_abs = Math::GMPz::Rmpz_get_ui($shift_z);
-        }
-    }
-
-    my $is_fermat     = (Math::GMPz::Rmpz_cmp_si($shift_z, -1) == 0);
-    my $is_lucas_type = (Math::GMPz::Rmpz_cmp_ui($shift_z, 1) == 0);
-
-    if ($knodel_k) {
-        Math::GMPz::Rmpz_sub($target, $n, $knodel_k);
-        Math::GMPz::Rmpz_set($k_rem, $knodel_k);
-    }
-    else {
-        # For non-Knödel negative base b: p_min > -b and p_min <= sqrt(n) => b^2 < n.
-        # For positive base b: (p_min + b) | (n + b) with p_min >= 2 => b <= n - 4.
-        if ($shift_sgn < 0 && !$is_fermat) {
-            Math::GMPz::Rmpz_mul($tmp, $shift_z, $shift_z);
-            return 0 if Math::GMPz::Rmpz_cmp($tmp, $n) >= 0;
-        }
-        elsif ($shift_sgn > 0) {
-            Math::GMPz::Rmpz_add_ui($tmp, $shift_z, 4);
-            return 0 if Math::GMPz::Rmpz_cmp($tmp, $n) > 0;
-        }
-
-        _set_signed_mpz($tmp, $target_shift);
-        Math::GMPz::Rmpz_add($target, $n, $tmp);
-    }
-
-    Math::GMPz::Rmpz_div_2exp($target, $target, 1) if $halve;
-    return 0                                       if Math::GMPz::Rmpz_sgn($target) <= 0;
-
-    my (%seen, $omega, $big_omega) = ((), 0, 0);
+    my %seen;
+    my $omega     = 0;
     my $remainder = $n;
-    my $owns_rem  = 0;
+    my $copied    = 0;
 
-    # Always copy from current $remainder (never $n) so earlier trial splits are preserved.
-    my $ensure_rem_copy = sub {
-        if (!$owns_rem) {
-            my $prev = $remainder;
-            $remainder = Math::GMPz::Rmpz_init();
-            Math::GMPz::Rmpz_set($remainder, $prev);
-            $owns_rem = 1;
-        }
-    };
-
-    # Handle prime factor 2 once up front via O(1) bit scan; $remainder is odd afterwards.
-    if (Math::GMPz::Rmpz_even_p($n)) {
-        my $v2_n = Math::GMPz::Rmpz_scan1($n, 0);
-
-        if ($knodel_k) {
-            if ($v2_n >= 2) {
-                my $need = ($v2_n > 2) ? ($v2_n - 2) : 1;
-                return 0 if Math::GMPz::Rmpz_scan1($k_rem, 0) < $need;
-                Math::GMPz::Rmpz_div_2exp($k_rem, $k_rem, $need);
+    # Lazily copy $n on the first small-prime hit to shrink $remainder and avoid squaring $p
+    foreach my $p (@SMALL_PRIMES_20) {
+        next if $p == 2;
+        if (Math::GMPz::Rmpz_divisible_ui_p($remainder, $p)) {
+            if (!$copied) {
+                $copied    = 1;
+                $remainder = Math::GMPz::Rmpz_init();
+                Math::GMPz::Rmpz_set($remainder, $n);
             }
-        }
-        else {
-            return 0 if $squarefree    && Math::GMPz::Rmpz_divisible_ui_p($n, 4);
-            return 0 if $shift_sgn < 0 && (!defined($shift_abs) || $shift_abs >= 2);
-            if ($shift_sgn == 0) {
-                return 0 unless Math::GMPz::Rmpz_divisible_ui_p($target, 2);
-            }
-            elsif ($shift_sgn > 0) {
-                if (defined($shift_abs) && $shift_abs <= $SAFE_UI_MAX - 2) {
-                    return 0 unless Math::GMPz::Rmpz_divisible_ui_p($target, $shift_abs + 2);
-                }
-                else {
-                    Math::GMPz::Rmpz_add_ui($tmp, $shift_z, 2);
-                    return 0 unless Math::GMPz::Rmpz_divisible_p($target, $tmp);
-                }
-            }
-        }
-
-        $ensure_rem_copy->();
-        Math::GMPz::Rmpz_div_2exp($remainder, $remainder, $v2_n);
-        $seen{2}   = $v2_n;
-        $omega     = 1;
-        $big_omega = $v2_n;
-        push @$primes_out, 2 if $primes_out;
-
-        if (Math::GMPz::Rmpz_cmp_ui($remainder, 1) == 0) {
-            return ($omega >= $min_omega && $big_omega >= $min_big_omega) ? 1 : 0;
+            Math::GMPz::Rmpz_divexact_ui($remainder, $remainder, $p);
+            return 0 if Math::GMPz::Rmpz_divisible_ui_p($remainder, $p);
+            Math::GMPz::Rmpz_divisible_ui_p($target, $p + $sign) || return 0;
+            $seen{$p} = 1;
+            push @$primes_out, $p if $primes_out;
+            ++$omega;
         }
     }
 
-    # Validates and records an odd prime factor p >= 3 with multiplicity $mult.
+    if ($copied && Math::GMPz::Rmpz_cmp_ui($remainder, 1) == 0) {
+        return ($omega >= 3) ? 1 : 0;
+    }
+
+    # Tracks seen primes across all stages to enforce squarefreeness globally
     my $check_prime = sub {
-        my ($p, $mult) = @_;
-        my $key   = "$p";
-        my $old_e = $seen{$key} // 0;
-        my $new_e = $old_e + $mult;
+        my ($p) = @_;
+        return 0 if $seen{$p}++;
 
-        return 0 if $squarefree && $new_e > 1;
-
-        if ($old_e == 0) {
-            _check_divisor_for_prime($target, $p, $shift_z, $shift_sgn, $shift_abs, $tmp) || return 0;
-            ++$omega;
-            push @$primes_out, $p if $primes_out;
+        if (ref($p) eq 'Math::GMPz') {
+            $sign < 0
+              ? Math::GMPz::Rmpz_sub_ui($tmp, $p, 1)
+              : Math::GMPz::Rmpz_add_ui($tmp, $p, 1);
+            Math::GMPz::Rmpz_divisible_p($target, $tmp) || return 0;
+        }
+        elsif (FAST_MODE && !ref($p) && $p < ULONG_MAX - 1) {
+            Math::GMPz::Rmpz_divisible_ui_p($target, $p + $sign) || return 0;
+        }
+        else {
+            Math::GMPz::Rmpz_set_str($tmp, "$p", 10);
+            $sign < 0
+              ? Math::GMPz::Rmpz_sub_ui($tmp, $tmp, 1)
+              : Math::GMPz::Rmpz_add_ui($tmp, $tmp, 1);
+            Math::GMPz::Rmpz_divisible_p($target, $tmp) || return 0;
         }
 
-        if ($knodel_k && $new_e >= 2) {
-            _consume_knodel_prime_power($k_rem, $p, $old_e, $new_e) || return 0;
-        }
-
-        $seen{$key} = $new_e;
-        $big_omega += $mult;
+        push @$primes_out, $p if $primes_out;
         return 1;
     };
 
-    foreach my $p (@SMALL_PRIMES_20) {
-        next unless Math::GMPz::Rmpz_divisible_ui_p($remainder, $p);
-
-        $ensure_rem_copy->();
-        my $e = _strip_prime_ui($remainder, $p);
-        $check_prime->($p, $e) || return 0;
-
-        if (Math::GMPz::Rmpz_cmp_ui($remainder, 1) == 0) {
-            return ($omega >= $min_omega && $big_omega >= $min_big_omega) ? 1 : 0;
-        }
-    }
-
-    if (_is_prob_prime($remainder)) {
-        $check_prime->($remainder, 1) || return 0;
-        return ($omega >= $min_omega && $big_omega >= $min_big_omega) ? 1 : 0;
-    }
-
-    # For Fermat-type tests (Carmichael / Knödel / absolute Euler), defer heavy trial division
-    # to very large inputs (>= 200 digits) so modular exponentiation rejects small composites first.
+    my $is_fermat_type = ($sign < 0);
     my $run_trial =
-      $is_fermat
+      $is_fermat_type
       ? (Math::GMPz::Rmpz_sizeinbase($remainder, 10) >= 200)
       : !Math::GMPz::Rmpz_fits_ulong_p($remainder);
 
     if ($run_trial) {
-        my $conclusion = _verify_small_prime_factors(\$remainder, \$omega, \$big_omega, $min_omega, $min_big_omega, $check_prime);
+        my $conclusion = _check_small_factors(\$remainder, \$omega, $check_prime);
         return $conclusion if defined($conclusion);
     }
 
-    if (_is_prob_prime($remainder)) {
-        $check_prime->($remainder, 1) || return 0;
-        return ($omega >= $min_omega && $big_omega >= $min_big_omega) ? 1 : 0;
-    }
+    if ($is_fermat_type) {
 
-    if ($is_fermat) {
-
-        # Every extracted prime power q^e already passed lambda(q^e) | target, so for
-        # gcd(a, remainder) = 1: a^target == 1 (mod n) <=> a^target == 1 (mod remainder).
-        # Because $remainder is guaranteed odd, base 2 applies even for even k-Knödel numbers.
-        Math::GMPz::Rmpz_powm($tmp, $TWO, $target, $remainder);
+        # For both Carmichael (target = n-1) and absolute Euler (target = (n-1)/2),
+        # a^target == 1 (mod n) holds for all gcd(a, n) = 1. Run base 2 first.
+        Math::GMPz::Rmpz_powm($tmp, $TWO, $target, $n);
         return 0 unless Math::GMPz::Rmpz_cmp_ui($tmp, 1) == 0;
 
-        state $max_rand_prime = CORE::int(CORE::sqrt(ULONG_MAX)) - 1;
-        my %tested = (2 => 1);
+        if (_is_prob_prime($remainder)) {
+            return 0 if $omega < 2;
+            return $check_prime->($remainder);
+        }
 
-        foreach (1 .. 7) {
+        my $shrunk = 0;
+        foreach my $i (1 .. 7) {
             my $p = _random_prime($max_rand_prime);
-            next if $tested{$p}++ || $seen{$p};
+            next if $p == 2 || $seen{$p};
 
             if (Math::GMPz::Rmpz_divisible_ui_p($remainder, $p)) {
-                $ensure_rem_copy->();
-                my $e = _strip_prime_ui($remainder, $p);
-                $check_prime->($p, $e) || return 0;
+                if (!$copied) {
+                    $copied    = 1;
+                    $remainder = Math::GMPz::Rmpz_init();
+                    Math::GMPz::Rmpz_set($remainder, $n);
+                }
+                Math::GMPz::Rmpz_divexact_ui($remainder, $remainder, $p);
+                return 0 if Math::GMPz::Rmpz_divisible_ui_p($remainder, $p);
+                Math::GMPz::Rmpz_divisible_ui_p($target, $p - 1) || return 0;
+                $seen{$p} = 1;
+                push @$primes_out, $p if $primes_out;
+                ++$omega;
+                $shrunk = 1;
 
-                if (Math::GMPz::Rmpz_cmp_ui($remainder, 1) == 0) {
-                    return ($omega >= $min_omega && $big_omega >= $min_big_omega) ? 1 : 0;
-                }
-                if (_is_prob_prime($remainder)) {
-                    $check_prime->($remainder, 1) || return 0;
-                    return ($omega >= $min_omega && $big_omega >= $min_big_omega) ? 1 : 0;
-                }
+                return ($omega >= 3 ? 1 : 0) if Math::GMPz::Rmpz_cmp_ui($remainder, 1) == 0;
             }
             else {
                 Math::GMPz::Rmpz_set_ui($tmp, $p);
-                Math::GMPz::Rmpz_powm($tmp, $tmp, $target, $remainder);
+                Math::GMPz::Rmpz_powm($tmp, $tmp, $target, $n);
                 return 0 unless Math::GMPz::Rmpz_cmp_ui($tmp, 1) == 0;
             }
         }
-    }
 
-    my @methods =
-      $is_lucas_type
-      ? (sub { _lucas_factor($_[0], undef, Math::GMPz::Rmpz_sizeinbase($_[0], 10)) })
-      : (sub { _miller_factor($_[0], 4 * Math::GMPz::Rmpz_sizeinbase($_[0], 10)) }, sub { _lucas_factor($_[0], -1, Math::GMPz::Rmpz_sizeinbase($_[0], 10)) },);
-
-    if ($squarefree) {
-        return 0 if Math::GMPz::Rmpz_perfect_power_p($remainder);
-    }
-    elsif (Math::GMPz::Rmpz_perfect_square_p($remainder)) {
-        my $root = Math::GMPz::Rmpz_init();
-        Math::GMPz::Rmpz_sqrt($root, $remainder);
-        return _verify_factor_queue($remainder, [[$root, 2]], \$omega, \$big_omega, $min_omega, $min_big_omega, $check_prime, \@methods, 0,);
-    }
-
-    # Split off gcd(remainder, k_rem) so inputs like m = p^e, k = p avoid full factorization.
-    my @init_factors;
-    if ($knodel_k) {
-        Math::GMPz::Rmpz_gcd($tmp, $remainder, $k_rem);
-        if (Math::GMPz::Rmpz_cmp_ui($tmp, 1) > 0 && Math::GMPz::Rmpz_cmp($tmp, $remainder) < 0) {
-            my $g_part = Math::GMPz::Rmpz_init();
-            my $q_part = Math::GMPz::Rmpz_init();
-            Math::GMPz::Rmpz_set($g_part, $tmp);
-            my $mult = Math::GMPz::Rmpz_remove($q_part, $remainder, $g_part);
-            push @init_factors, [$g_part, $mult];
-            push @init_factors, [$q_part, 1] if Math::GMPz::Rmpz_cmp_ui($q_part, 1) > 0;
+        if ($shrunk && _is_prob_prime($remainder)) {
+            return 0 if $omega < 2;
+            return $check_prime->($remainder);
         }
-    }
 
-    @init_factors = map { [$_, 1] } ($is_lucas_type ? _lucas_factor($remainder) : _miller_factor($remainder))
-      unless @init_factors;
-
-    return _verify_factor_queue($remainder, \@init_factors, \$omega, \$big_omega, $min_omega, $min_big_omega, $check_prime, \@methods, $squarefree,);
-}
-
-# Factor a squarefree composite Math::GMPz $n into distinct primes (unsorted).
-# Returns undef if $n is prime, non-squarefree, or has fewer than 2 prime factors.
-sub _factor_squarefree_composite {
-    my ($n) = @_;
-
-    my $remainder = Math::GMPz::Rmpz_init();
-    Math::GMPz::Rmpz_set($remainder, $n);
-
-    my ($omega, $big_omega) = (0, 0);
-    my (%seen,  @primes);
-
-    if (Math::GMPz::Rmpz_even_p($remainder)) {
-        return undef if Math::GMPz::Rmpz_divisible_ui_p($remainder, 4);
-        Math::GMPz::Rmpz_div_2exp($remainder, $remainder, 1);
-        $seen{2} = 1;
-        push @primes, 2;
-        ($omega, $big_omega) = (1, 1);
-    }
-
-    foreach my $p (@SMALL_PRIMES_20) {
-        next unless Math::GMPz::Rmpz_divisible_ui_p($remainder, $p);
-        my $e = _strip_prime_ui($remainder, $p);
-        return undef if $e > 1;
-        $seen{$p} = 1;
-        push @primes, $p;
-        ++$omega;
-        ++$big_omega;
-        return (@primes >= 2) ? \@primes : undef if Math::GMPz::Rmpz_cmp_ui($remainder, 1) == 0;
-    }
-
-    my $check_prime = sub {
-        my ($p, $mult) = @_;
-        my $key = "$p";
-        return 0 if $mult > 1 || exists $seen{$key};
-        $seen{$key} = 1;
-        push @primes, $p;
-        ++$omega;
-        ++$big_omega;
-        return 1;
-    };
-
-    if (!Math::GMPz::Rmpz_fits_ulong_p($remainder)) {
-        my $conclusion = _verify_small_prime_factors(\$remainder, \$omega, \$big_omega, 2, 2, $check_prime);
-        return $conclusion ? \@primes : undef if defined($conclusion);
+        my @factors = _miller_factor($remainder);
+        my @methods = (sub { _miller_factor(_any2mpz($_[0]), 4 * CORE::length("$_[0]")) }, sub { _lucas_factor(_any2mpz($_[0]), -1, CORE::length("$_[0]")) },);
+        return _check_heavy_factors($remainder, \@factors, \$omega, $check_prime, \@methods);
     }
 
     if (_is_prob_prime($remainder)) {
-        $check_prime->($remainder, 1) || return undef;
-        return (@primes >= 2) ? \@primes : undef;
+        return 0 if $omega < 2;
+        return $check_prime->($remainder);
     }
 
-    return undef if Math::GMPz::Rmpz_perfect_power_p($remainder);
-
-    my @init_factors = map { [$_, 1] } _miller_factor($remainder);
-    my @methods =
-      (sub { _miller_factor($_[0], 4 * Math::GMPz::Rmpz_sizeinbase($_[0], 10)) }, sub { _lucas_factor($_[0], -1, Math::GMPz::Rmpz_sizeinbase($_[0], 10)) },);
-
-    _verify_factor_queue($remainder, \@init_factors, \$omega, \$big_omega, 2, 2, $check_prime, \@methods, 1)
-      || return undef;
-
-    return \@primes;
-}
-
-# Factor a positive Math::GMPz integer into a hashref { prime_str => exponent }.
-sub _factor_prime_powers {
-    my ($x) = @_;
-
-    my %exp;
-    return \%exp if Math::GMPz::Rmpz_cmp_ui($x, 1) <= 0;
-
-    if (FAST_MODE && Math::GMPz::Rmpz_fits_ulong_p($x)) {
-        my $u       = Math::GMPz::Rmpz_get_ui($x);
-        my @factors = HAS_PRIME_UTIL ? Math::Prime::Util::factor($u) : Math::Prime::Util::GMP::factor($u);
-        ++$exp{$_} for @factors;
-        return \%exp;
-    }
-
-    my $rem = Math::GMPz::Rmpz_init();
-    Math::GMPz::Rmpz_set($rem, $x);
-
-    my $v2 = Math::GMPz::Rmpz_scan1($rem, 0);
-    if ($v2 > 0) {
-        Math::GMPz::Rmpz_div_2exp($rem, $rem, $v2);
-        $exp{2} = $v2;
-        return \%exp if Math::GMPz::Rmpz_cmp_ui($rem, 1) == 0;
-    }
-
-    foreach my $p (@SMALL_PRIMES_20) {
-        next unless Math::GMPz::Rmpz_divisible_ui_p($rem, $p);
-        $exp{$p} = _strip_prime_ui($rem, $p);
-        return \%exp if Math::GMPz::Rmpz_cmp_ui($rem, 1) == 0;
-    }
-
-    if (FAST_MODE && Math::GMPz::Rmpz_fits_ulong_p($rem)) {
-        my $u       = Math::GMPz::Rmpz_get_ui($rem);
-        my @factors = HAS_PRIME_UTIL ? Math::Prime::Util::factor($u) : Math::Prime::Util::GMP::factor($u);
-        ++$exp{$_} for @factors;
-        return \%exp;
-    }
-
-    my ($omega, $big_omega) = (scalar(keys %exp), 0);
-    $big_omega += $_ for values %exp;
-
-    my $record = sub {
-        my ($p, $mult) = @_;
-        my $key = "$p";
-        ++$omega unless exists $exp{$key};
-        $exp{$key} += $mult;
-        $big_omega += $mult;
-        return 1;
-    };
-
-    if (!Math::GMPz::Rmpz_fits_ulong_p($rem)) {
-        my $conclusion = _verify_small_prime_factors(\$rem, \$omega, \$big_omega, 0, 0, $record);
-        return \%exp if defined($conclusion);
-    }
-
-    if (_is_prob_prime($rem)) {
-        $record->($rem, 1);
-        return \%exp;
-    }
-
-    my @init_factors = map { [$_, 1] } _miller_factor($rem);
-    my @methods =
-      (sub { _miller_factor($_[0], 4 * Math::GMPz::Rmpz_sizeinbase($_[0], 10)) }, sub { _lucas_factor($_[0], -1, Math::GMPz::Rmpz_sizeinbase($_[0], 10)) },);
-
-    _verify_factor_queue($rem, \@init_factors, \$omega, \$big_omega, 0, 0, $record, \@methods, 0);
-
-    return \%exp;
-}
-
-# Depth-first divisor backtracking with upper-bound (> max_d) and suffix lower-bound (<= min_d) pruning.
-sub _search_bounded_divisors {
-    my ($pf_ref, $idx, $cur, $min_d, $max_d, $suffix_max, $depth_buf, $callback) = @_;
-
-    if ($idx == @$pf_ref) {
-        return (Math::GMPz::Rmpz_cmp($cur, $min_d) > 0) ? $callback->($cur) : 0;
-    }
-
-    if (defined($suffix_max->[$idx]) && Math::GMPz::Rmpz_cmp($cur, $min_d) <= 0) {
-        state $upper = Math::GMPz::Rmpz_init_nobless();
-        Math::GMPz::Rmpz_mul($upper, $cur, $suffix_max->[$idx]);
-        return 0 if Math::GMPz::Rmpz_cmp($upper, $min_d) <= 0;
-    }
-
-    return 1 if _search_bounded_divisors($pf_ref, $idx + 1, $cur, $min_d, $max_d, $suffix_max, $depth_buf, $callback);
-
-    my ($pz, $max_e) = @{$pf_ref->[$idx]};
-    my $next_d = $depth_buf->[$idx];
-    Math::GMPz::Rmpz_set($next_d, $cur);
-
-    for (1 .. $max_e) {
-        Math::GMPz::Rmpz_mul($next_d, $next_d, $pz);
-        last     if Math::GMPz::Rmpz_cmp($next_d, $max_d) > 0;
-        return 1 if _search_bounded_divisors($pf_ref, $idx + 1, $next_d, $min_d, $max_d, $suffix_max, $depth_buf, $callback);
-    }
-
-    return 0;
-}
-
-# Return true if any divisor d of $x with $min_d < d <= $max_d satisfies $callback->($d).
-# Uses O(omega(x)) memory instead of materializing all tau(x) divisors.
-sub _any_bounded_divisor_mpz {
-    my ($x, $min_d, $max_d, $callback) = @_;
-
-    my $prime_exp = _factor_prime_powers($x);
-    my @pf;
-
-    while (my ($p_str, $e) = each %$prime_exp) {
-        my $pz = Math::GMPz::Rmpz_init();
-        Math::GMPz::Rmpz_set_str($pz, $p_str, 10);
-        next if Math::GMPz::Rmpz_cmp($pz, $max_d) > 0;
-        push @pf, [$pz, $e];
-    }
-
-    # Largest primes first prunes branches exceeding $max_d near the root.
-    @pf = sort { Math::GMPz::Rmpz_cmp($b->[0], $a->[0]) } @pf;
-
-    my $num_pf = scalar(@pf);
-    my @suffix_max;
-    $suffix_max[$num_pf] = Math::GMPz::Rmpz_init();
-    Math::GMPz::Rmpz_set_ui($suffix_max[$num_pf], 1);
-
-    for (my $i = $num_pf - 1 ; $i >= 0 ; --$i) {
-        my $tail = $suffix_max[$i + 1];
-        last unless defined($tail);
-
-        my $acc = Math::GMPz::Rmpz_init();
-        Math::GMPz::Rmpz_set($acc, $tail);
-
-        my ($pz, $max_e) = @{$pf[$i]};
-        my $fits = 1;
-        for (1 .. $max_e) {
-            Math::GMPz::Rmpz_mul($acc, $acc, $pz);
-            if (Math::GMPz::Rmpz_cmp($acc, $min_d) > 0) {
-                $fits = 0;
-                last;
-            }
-        }
-        $suffix_max[$i] = $acc if $fits;
-    }
-
-    state $one = do {
-        my $z = Math::GMPz::Rmpz_init_nobless();
-        Math::GMPz::Rmpz_set_ui($z, 1);
-        $z;
-    };
-
-    my @depth_buf = map { Math::GMPz::Rmpz_init() } 0 .. $num_pf;
-    return _search_bounded_divisors(\@pf, 0, $one, $min_d, $max_d, \@suffix_max, \@depth_buf, $callback);
-}
-
-sub is_carmichael {
-    my ($n) = @_;
-    $n = $$n;
-
-    if (FAST_MODE && !ref($n) && $n < ULONG_MAX) {
-        return $FALSE if $n < 561 || !($n & 1);
-        return (HAS_PRIME_UTIL ? Math::Prime::Util::is_carmichael($n) : Math::Prime::Util::GMP::is_carmichael($n))
-          ? $TRUE
-          : $FALSE;
-    }
-
-    $n = _sanitize_mpz($n) // return $FALSE;
-    return _is_generalized_korselt($n, {min_val => 561}) ? $TRUE : $FALSE;
-}
-
-*is_carmichael_number = \&is_carmichael;
-
-sub is_absolute_euler_psp {
-    my ($n) = @_;
-    $n = $$n;
-
-    if (FAST_MODE && !ref($n) && $n < ULONG_MAX) {
-        return $FALSE if $n < 1729 || ($n & 3) != 1;
-        my $is_carm =
-          HAS_PRIME_UTIL
-          ? Math::Prime::Util::is_carmichael($n)
-          : Math::Prime::Util::GMP::is_carmichael($n);
-        return $FALSE unless $is_carm;
-
-        # Already Carmichael, so (p - 1) | (n - 1); (p - 1) | (n - 1)/2 <=> v_2(p - 1) < v_2(n - 1).
-        my $n_minus_1 = $n - 1;
-        my $v2_mask   = ($n_minus_1 & (~$n_minus_1 + 1)) - 1;
-        my @factors =
-          HAS_PRIME_UTIL
-          ? Math::Prime::Util::factor($n)
-          : Math::Prime::Util::GMP::factor($n);
-        for my $p (@factors) {
-            return $FALSE unless ($p - 1) & $v2_mask;
-        }
-        return $TRUE;
-    }
-
-    $n = _sanitize_mpz($n) // return $FALSE;
-    return _is_generalized_korselt($n, {min_val => 1729, halve => 1}) ? $TRUE : $FALSE;
-}
-
-*is_abs_euler_psp = \&is_absolute_euler_psp;
-
-sub _is_lucas_carmichael_ui {
-    my ($n) = @_;
-
-    return 0 if $n < 399 || !($n & 1);
-
-    my $np1 = $n + 1;
-    foreach my $p (@SMALL_PRIMES_20) {
-        next if $p == 2;
-        if ($n % $p == 0) {
-            return 0 if $n % ($p * $p) == 0;
-            return 0 if $np1 % ($p + 1);
-        }
-    }
-
-    my @factors =
-      HAS_PRIME_UTIL
-      ? Math::Prime::Util::factor($n)
-      : Math::Prime::Util::GMP::factor($n);
-    return 0 if @factors < 3;
-
-    my %seen;
-    foreach my $p (@factors) {
-        return 0 if $seen{$p}++;
-        return 0 if $np1 % ($p + 1);
-    }
-
-    return 1;
-}
-
-sub is_lucas_carmichael {
-    my ($n) = @_;
-    $n = $$n;
-
-    if (FAST_MODE && !ref($n) && $n < ULONG_MAX) {
-        return $FALSE if $n < 399 || !($n & 1);
-        return _is_lucas_carmichael_ui($n) ? $TRUE : $FALSE;
-    }
-
-    $n = _sanitize_mpz($n) // return $FALSE;
-    return
-      _is_generalized_korselt(
-                              $n,
-                              {
-                               min_val       => 399,
-                               target_shift  => 1,
-                               divisor_shift => 1,
-                              }
-                             ) ? $TRUE : $FALSE;
+    my @factors = _lucas_factor($remainder);
+    my @methods = (sub { _lucas_factor(_any2mpz($_[0]), undef, CORE::length("$_[0]")) },);
+    return _check_heavy_factors($remainder, \@factors, \$omega, $check_prime, \@methods);
 }
 
 sub _is_imprimitive_ui {
@@ -45155,313 +44577,153 @@ sub _is_imprimitive_ui {
     # so integer division avoids NV precision loss and overflow.
     my $lcm_a = 1;
     foreach my $x (@pm1) {
-        my $a = do { use integer; $x / $g };
+        my $a = Math::Prime::Util::GMP::divint($x, $g);
         return 0 if $a >= $g;
         my $d =
           HAS_PRIME_UTIL
           ? Math::Prime::Util::gcd($lcm_a, $a)
           : Math::Prime::Util::GMP::gcd($lcm_a, $a);
-        $lcm_a = do { use integer; ($lcm_a / $d) * $a };
+        $lcm_a = Math::Prime::Util::GMP::divint($lcm_a, $d) * $a;
         return 0 if $lcm_a >= $g;
     }
 
     return 1;
 }
 
-sub is_imprimitive_carmichael {
+sub _is_lucas_carmichael_ui {
     my ($n) = @_;
-    $n = $$n;
 
-    if (FAST_MODE && !ref($n) && $n < ULONG_MAX) {
-        return $FALSE if $n < 294409 || !($n & 1);
-        return _is_imprimitive_ui($n) ? $TRUE : $FALSE;
-    }
+    return 0 if $n < 399 || !($n & 1);
 
-    $n = _sanitize_mpz($n) // return $FALSE;
-    return $FALSE if Math::GMPz::Rmpz_cmp_ui($n, 294409) < 0 || Math::GMPz::Rmpz_even_p($n);
-
-    if (FAST_MODE && Math::GMPz::Rmpz_fits_ulong_p($n)) {
-        return _is_imprimitive_ui(Math::GMPz::Rmpz_get_ui($n)) ? $TRUE : $FALSE;
-    }
-
-    state $tmp = Math::GMPz::Rmpz_init_nobless();
-
-    # Exhaustive check of g <= 16 shows no imprimitive Carmichael number has a prime factor <= 17.
-    Math::GMPz::Rmpz_gcd_ui($tmp, $n, 510510) == 1 or return $FALSE;
-
-    my @primes;
-    _is_generalized_korselt($n, {min_val => 294409, primes_out => \@primes}) or return $FALSE;
-
-    # Imprimitive Carmichael criterion (OEIS A328935):
-    #   g^2 > lcm(p_i - 1)  <=>  g > lcm((p_i - 1) / g), where g = gcd(p_i - 1).
-    state $pm1_tmp = Math::GMPz::Rmpz_init_nobless();
-    state $g       = Math::GMPz::Rmpz_init_nobless();
-    state $quot    = Math::GMPz::Rmpz_init_nobless();
-    state $lcm_q   = Math::GMPz::Rmpz_init_nobless();
-
-    my $load_pm1 = sub {
-        my ($dst, $p) = @_;
-        if (ref($p) eq 'Math::GMPz') {
-            Math::GMPz::Rmpz_sub_ui($dst, $p, 1);
-        }
-        elsif (CORE::length("$p") <= $SAFE_UI_LEN) {
-            Math::GMPz::Rmpz_set_ui($dst, $p - 1);
-        }
-        else {
-            Math::GMPz::Rmpz_set_str($dst, "$p", 10);
-            Math::GMPz::Rmpz_sub_ui($dst, $dst, 1);
-        }
-    };
-
-    $load_pm1->($g, $primes[0]);
-    for my $i (1 .. $#primes) {
-        $load_pm1->($pm1_tmp, $primes[$i]);
-        Math::GMPz::Rmpz_gcd($g, $g, $pm1_tmp);
-        return $FALSE if Math::GMPz::Rmpz_cmp_ui($g, 18) < 0;
-    }
-
-    Math::GMPz::Rmpz_set_ui($lcm_q, 1);
-    foreach my $p (@primes) {
-        $load_pm1->($pm1_tmp, $p);
-        Math::GMPz::Rmpz_divexact($quot, $pm1_tmp, $g);
-        return $FALSE if Math::GMPz::Rmpz_cmp($quot, $g) >= 0;
-        Math::GMPz::Rmpz_lcm($lcm_q, $lcm_q, $quot);
-        return $FALSE if Math::GMPz::Rmpz_cmp($lcm_q, $g) >= 0;
-    }
-
-    return $TRUE;
-}
-
-# Native UV fast path for k-Knödel numbers (k >= 2, m <= ULONG_MAX >> 1).
-sub _is_knodel_ui {
-    my ($m, $k) = @_;
-
-    return 0 if $k < 1 || $m <= $k || $m < 4 || ($m & 1) != ($k & 1);
-
-    my $target = $m - $k;
-    my @pe;
-    if (HAS_PRIME_UTIL) {
-        @pe = Math::Prime::Util::factor_exp($m);
-    }
-    else {
-        my %exp;
-        ++$exp{$_} for Math::Prime::Util::GMP::factor($m);
-        @pe = map { [$_, $exp{$_}] } keys %exp;
-    }
-
-    my $big_omega = 0;
-    foreach my $pair (@pe) {
-        my ($p, $e) = @$pair;
-        $big_omega += $e;
-
-        if ($p == 2) {
-            if ($e >= 2) {
-                my $need = ($e > 2) ? ($e - 2) : 1;
-                return 0 if $k & ((1 << $need) - 1);
-            }
-        }
-        else {
-            return 0 if $target % ($p - 1);
-            if ($e >= 2) {
-                my $k_rem = $k;
-                for (2 .. $e) {
-                    return 0 if $k_rem % $p;
-                    $k_rem = do { use integer; $k_rem / $p };
-                }
-            }
+    my $np1 = $n + 1;
+    foreach my $p (@SMALL_PRIMES_20) {
+        next if $p == 2;
+        if ($n % $p == 0) {
+            return 0 if $n % ($p * $p) == 0;
+            return 0 if $np1 % ($p + 1);
         }
     }
 
-    return ($big_omega >= 2) ? 1 : 0;
-}
+    my @factors =
+      HAS_PRIME_UTIL
+      ? Math::Prime::Util::factor($n)
+      : Math::Prime::Util::GMP::factor($n);
+    return 0 if @factors < 3;
 
-sub is_knodel {
-    my ($m, $k) = @_;
-    $m = $$m;
-    $k = $$k;
-
-    if (FAST_MODE && !ref($m) && !ref($k) && $m <= (ULONG_MAX >> 1) && $k <= (ULONG_MAX >> 1)) {
-        return is_carmichael(\$m) if $k == 1;
-        return _is_knodel_ui($m, $k) ? $TRUE : $FALSE;
-    }
-
-    $m = _sanitize_mpz($m) // return $FALSE;
-    $k = _sanitize_mpz($k) // return $FALSE;
-    Math::GMPz::Rmpz_sgn($k) > 0 or return $FALSE;
-
-    return _is_generalized_korselt($m, {min_val => 561}) ? $TRUE : $FALSE
-      if Math::GMPz::Rmpz_cmp_ui($k, 1) == 0;
-
-    return
-      _is_generalized_korselt(
-                              $m,
-                              {
-                               min_val       =>  4,
-                               divisor_shift => -1,
-                               squarefree    =>  0,
-                               min_omega     =>  1,
-                               min_big_omega =>  2,
-                               odd_only      => Math::GMPz::Rmpz_odd_p($k),
-                               knodel_k      => $k,
-                              }
-                             ) ? $TRUE : $FALSE;
-}
-
-# Native UV fast path for fixed-base b-Quasi-Carmichael numbers (|b| >= 2, n and |b| <= ULONG_MAX >> 2).
-sub _is_quasi_carmichael_ui {
-    my ($n, $base) = @_;
-
-    return 0 if $n < 4 || $base == 0;
-    return 0 if ($base < 0 || ($base & 1)) && !($n & 1);
-
-    if ($base < 0) {
-        my $abs_base = -$base;
-
-        # Exact integer equivalent of abs_base^2 >= n without floating-point rounding.
-        return 0 if do { use integer; ($n - 1) / $abs_base }
-          < $abs_base;
-    }
-    else {
-        return 0 if $base > $n - 4;
-    }
-
-    my @factors = HAS_PRIME_UTIL ? Math::Prime::Util::factor($n) : Math::Prime::Util::GMP::factor($n);
-    return 0 if @factors < 2;
-
-    my $target = $n + $base;
     my %seen;
-
     foreach my $p (@factors) {
         return 0 if $seen{$p}++;
-        my $d = $p + $base;
-        return 0 if $d <= 0 || ($target % $d);
+        return 0 if $np1 % ($p + 1);
     }
 
     return 1;
 }
 
-sub is_quasi_carmichael {
-    my ($n, $base) = @_;
+sub is_carmichael {    # OEIS: A002997
+    my ($n) = @_;
     $n = $$n;
 
-    # Two-argument form: fixed base $base
-    if (defined($base)) {
-        $base = $$base;
-
-        if (FAST_MODE && !ref($n) && !ref($base) && $n <= (ULONG_MAX >> 2) && abs($base) <= (ULONG_MAX >> 2)) {
-            return is_carmichael(\$n)       if $base == -1;
-            return is_lucas_carmichael(\$n) if $base == 1;
-            return _is_quasi_carmichael_ui($n, $base) ? $TRUE : $FALSE;
-        }
-
-        $n    = _sanitize_mpz($n)     // return $FALSE;
-        $base = _to_signed_mpz($base) // return $FALSE;
-
-        my $base_sgn = Math::GMPz::Rmpz_sgn($base);
-        return $FALSE if $base_sgn == 0;
-
-        return _is_generalized_korselt($n, {min_val => 561}) ? $TRUE : $FALSE
-          if Math::GMPz::Rmpz_cmp_si($base, -1) == 0;
-
-        return _is_generalized_korselt($n, {min_val => 399, target_shift => 1, divisor_shift => 1}) ? $TRUE : $FALSE
-          if Math::GMPz::Rmpz_cmp_ui($base, 1) == 0;
-
-        return
-          _is_generalized_korselt(
-                                  $n,
-                                  {
-                                   min_val       => 4,
-                                   target_shift  => $base,
-                                   divisor_shift => $base,
-                                   squarefree    => 1,
-                                   min_omega     => 2,
-                                   min_big_omega => 2,
-                                   odd_only      => ($base_sgn < 0 || Math::GMPz::Rmpz_odd_p($base)),
-                                  }
-                                 ) ? $TRUE : $FALSE;
-    }
-
-    # One-argument form: OEIS A257750 (exists nonzero integer base b with p+b > 0 and p+b | n+b for all p | n)
-    if (FAST_MODE && HAS_PRIME_UTIL && !ref($n) && $n < ULONG_MAX) {
-        return $FALSE if $n < 35;
-        return Math::Prime::Util::is_quasi_carmichael($n) ? $TRUE : $FALSE;
+    if (FAST_MODE and !ref($n) and $n < ULONG_MAX) {
+        return $FALSE if $n < 561 || !($n & 1);
+        return (
+                HAS_PRIME_UTIL
+                ? Math::Prime::Util::is_carmichael($n)
+                : Math::Prime::Util::GMP::is_carmichael($n)
+               ) ? $TRUE : $FALSE;
     }
 
     $n = _sanitize_mpz($n) // return $FALSE;
-    return $FALSE if Math::GMPz::Rmpz_cmp_ui($n, 35) < 0;
+    _is_korselt_number($n, 561, -1, 0) ? $TRUE : $FALSE;
+}
 
-    if (FAST_MODE && HAS_PRIME_UTIL && Math::GMPz::Rmpz_fits_ulong_p($n)) {
-        return Math::Prime::Util::is_quasi_carmichael(Math::GMPz::Rmpz_get_ui($n)) ? $TRUE : $FALSE;
-    }
+sub is_absolute_euler_psp {    # OEIS: A033181
+    my ($n) = @_;
+    $n = $$n;
 
-    my $primes_ref = _factor_squarefree_composite($n) // return $FALSE;
-    my @primes     = sort { Math::GMPz::Rmpz_cmp($a, $b) } map { _any2mpz($_) } @$primes_ref;
+    if (FAST_MODE and !ref($n) and $n < ULONG_MAX) {
+        return $FALSE if $n < 1729 || ($n & 3) != 1;
+        my $is_carm =
+          HAS_PRIME_UTIL
+          ? Math::Prime::Util::is_carmichael($n)
+          : Math::Prime::Util::GMP::is_carmichael($n);
+        return $FALSE unless $is_carm;
 
-    my $n_is_even = Math::GMPz::Rmpz_even_p($n);
-
-    # No even semiprime is quasi-Carmichael (b must be even >= 2, yet p_max + b cannot divide p_max).
-    return $FALSE if $n_is_even && @primes == 2;
-
-    state $b_cand = Math::GMPz::Rmpz_init_nobless();
-    state $target = Math::GMPz::Rmpz_init_nobless();
-    state $div    = Math::GMPz::Rmpz_init_nobless();
-    state $diff   = Math::GMPz::Rmpz_init_nobless();
-    state $min_d  = Math::GMPz::Rmpz_init_nobless();
-    state $max_d  = Math::GMPz::Rmpz_init_nobless();
-
-    # Fast check for Carmichael (-1), Lucas-Carmichael (1), and even 2-Quasi-Carmichael (2)
-    # before factoring n - p_max.
-    my @quick_bases = $n_is_even ? (2) : (-1, 1);
-  BASE: foreach my $try_base (@quick_bases) {
-        Math::GMPz::Rmpz_set_si($b_cand, $try_base);
-        Math::GMPz::Rmpz_add($target, $n, $b_cand);
-        for (my $i = $#primes ; $i >= 0 ; --$i) {
-            Math::GMPz::Rmpz_add($div, $primes[$i], $b_cand);
-            next BASE unless Math::GMPz::Rmpz_divisible_p($target, $div);
+        my $half = ($n - 1) >> 1;
+        my @factors =
+          HAS_PRIME_UTIL
+          ? Math::Prime::Util::factor($n)
+          : Math::Prime::Util::GMP::factor($n);
+        foreach my $p (@factors) {
+            return $FALSE if $half % ($p - 1);
         }
         return $TRUE;
     }
 
-    my $p_min = $primes[0];
-    my $p_max = $primes[-1];
+    $n = _sanitize_mpz($n) // return $FALSE;
+    _is_korselt_number($n, 1729, -1, 1) ? $TRUE : $FALSE;
+}
 
-    # Since (p_max + b) | (n + b) <=> (p_max + b) | (n - p_max), candidate bases are
-    # b = d - p_max for divisors d of diff = n - p_max, with d != p_max and d != diff
-    # (d = diff implies b = n - 2*p_max, which forces (p_1 + b) | 2*diff with quotient 3,
-    # yielding p_max | 3*p_1 — impossible for b != 0).
-    Math::GMPz::Rmpz_sub($diff, $n, $p_max);
+*is_abs_euler_psp = \&is_absolute_euler_psp;
 
-    if ($n_is_even) {
+sub is_imprimitive_carmichael {    # OEIS: A328935
+    my ($n) = @_;
+    $n = $$n;
 
-        # For even n, b must be even and >= 2, so d > p_max and diff is odd => d <= diff / 3.
-        Math::GMPz::Rmpz_set($min_d, $p_max);
-        Math::GMPz::Rmpz_tdiv_q_ui($max_d, $diff, 3);
-    }
-    else {
-        # For odd n, p_min + b > 0 => d > p_max - p_min, and d <= diff / 2.
-        Math::GMPz::Rmpz_sub($min_d, $p_max, $p_min);
-        Math::GMPz::Rmpz_div_2exp($max_d, $diff, 1);
+    if (FAST_MODE and !ref($n) and $n < ULONG_MAX) {
+        return _is_imprimitive_ui($n) ? $TRUE : $FALSE;
     }
 
-    return $FALSE if Math::GMPz::Rmpz_cmp($min_d, $max_d) >= 0;
+    $n = _sanitize_mpz($n) // return $FALSE;
+    Math::GMPz::Rmpz_cmp_ui($n, 294409) >= 0 or return $FALSE;
 
-    my $check_candidate = sub {
-        my ($d) = @_;
-        return 0 if Math::GMPz::Rmpz_cmp($d, $p_max) == 0;
+    if (Math::GMPz::Rmpz_fits_ulong_p($n)) {
+        return _is_imprimitive_ui(Math::GMPz::Rmpz_get_ui($n)) ? $TRUE : $FALSE;
+    }
 
-        Math::GMPz::Rmpz_sub($b_cand, $d, $p_max);
-        Math::GMPz::Rmpz_add($target, $diff, $d);
+    state $tmp = Math::GMPz::Rmpz_init_nobless();
+    Math::GMPz::Rmpz_gcd_ui($tmp, $n, 210) == 1 or return $FALSE;
 
-        # Check largest remaining primes first to reject invalid bases fastest.
-        for (my $i = $#primes - 1 ; $i >= 0 ; --$i) {
-            Math::GMPz::Rmpz_add($div, $primes[$i], $b_cand);
-            return 0 unless Math::GMPz::Rmpz_divisible_p($target, $div);
-        }
+    my @primes;
+    _is_korselt_number($n, 294409, -1, 0, \@primes) or return $FALSE;
 
-        return 1;
-    };
+    state $g     = Math::GMPz::Rmpz_init_nobless();
+    state $a     = Math::GMPz::Rmpz_init_nobless();
+    state $lcm_a = Math::GMPz::Rmpz_init_nobless();
 
-    return _any_bounded_divisor_mpz($diff, $min_d, $max_d, $check_candidate) ? $TRUE : $FALSE;
+    my @pm1 = map {
+        my $z = Math::GMPz::Rmpz_init_nobless();
+        Math::GMPz::Rmpz_sub_ui($z, _any2mpz($_), 1);
+        $z;
+    } @primes;
+
+    Math::GMPz::Rmpz_set($g, $pm1[0]);
+    for my $i (1 .. $#pm1) {
+        Math::GMPz::Rmpz_gcd($g, $g, $pm1[$i]);
+        return $FALSE if Math::GMPz::Rmpz_cmp_ui($g, 8) < 0;
+    }
+
+    # g^2 > lambda(n) <=> g > L = lcm((p_i - 1) / g)
+    Math::GMPz::Rmpz_set_ui($lcm_a, 1);
+    foreach my $z (@pm1) {
+        Math::GMPz::Rmpz_divexact($a, $z, $g);
+        return $FALSE if Math::GMPz::Rmpz_cmp($a, $g) >= 0;
+        Math::GMPz::Rmpz_lcm($lcm_a, $lcm_a, $a);
+        return $FALSE if Math::GMPz::Rmpz_cmp($lcm_a, $g) >= 0;
+    }
+
+    return $TRUE;
+}
+
+sub is_lucas_carmichael {    # OEIS: A006972
+    my ($n) = @_;
+    $n = $$n;
+
+    if (FAST_MODE and !ref($n) and $n < ULONG_MAX) {
+        return _is_lucas_carmichael_ui($n) ? $TRUE : $FALSE;
+    }
+
+    $n = _sanitize_mpz($n) // return $FALSE;
+    _is_korselt_number($n, 399, 1, 0) ? $TRUE : $FALSE;
 }
 
 sub is_fundamental {
