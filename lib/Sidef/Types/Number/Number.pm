@@ -30200,29 +30200,26 @@ sub _build_factorization_blocks {
 
     my $b10  = $m->mul(_set_int(10));
     my $b20  = $m->mul(_set_int(20));
-    my $b1e2 = $m->mul(_set_int(1e2));
-    my $b5e2 = $m->mul(_set_int(5e2));
+    my $b5e2 = $m->mul(_set_int(500));
     my $b6e2 = $m->mul(_set_int(600));
-    my $b2e3 = $m->mul(_set_int(2000));
-    my $b5e3 = $m->mul(_set_int(5e3));
-    my $b1e4 = $m->mul(_set_int(1e4));
-    my $b2e4 = $m->mul(_set_int(20000));
-    my $b5e4 = $m->mul(_set_int(5e4));
-    my $b1e5 = $m->mul(_set_int(1e5));
-    my $b2e5 = $m->mul(_set_int(200000));
+    my $b2e3 = $m->mul(_set_int(2_000));
+    my $b1e4 = $m->mul(_set_int(10_000));
+    my $b2e4 = $m->mul(_set_int(20_000));
+    my $b5e4 = $m->mul(_set_int(50_000));
+    my $b1e5 = $m->mul(_set_int(100_000));
+    my $b2e5 = $m->mul(_set_int(200_000));
 
     return [Sidef::Types::Block::Block->new(code => sub { $_[0]->fermat_factor($b1e4) }),
             Sidef::Types::Block::Block->new(code => sub { $_[0]->holf_factor($b1e4) }),
             Sidef::Types::Block::Block->new(code => sub { $_[0]->pell_factor($b5e2) }),
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->flt_factor(_set_int(_random_prime(1e4)), $b1e2) }),
             Sidef::Types::Block::Block->new(code => sub { $_[0]->pm1_factor($b2e4, $b2e5) }),
             Sidef::Types::Block::Block->new(code => sub { $_[0]->ecm_factor($b6e2, $b20) }),
             Sidef::Types::Block::Block->new(code => sub { $_[0]->ecm_factor($b2e3, $b10) }),
             Sidef::Types::Block::Block->new(code => sub { $_[0]->pm1_factor($b1e5) }),
             Sidef::Types::Block::Block->new(code => sub { $_[0]->pp1_factor($b5e4) }),
             Sidef::Types::Block::Block->new(code => sub { $_[0]->pbrent_factor($b1e5) }),
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->chebyshev_factor($b5e3) }),
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->phi_finder_factor($b1e2) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->chebyshev_factor($b5e2) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->phi_finder_factor($b5e2) }),
            ];
 }
 
