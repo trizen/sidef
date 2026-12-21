@@ -18470,8 +18470,7 @@ sub cyclotomic_factor {
     Math::GMPz::Rmpz_cmp_ui($n, 1) > 0 or return _array();
 
     if (_is_prob_prime($n)) {
-        my $copy = Math::GMPz::Rmpz_init_set($n);
-        return _array([bless \$copy]);
+        return _array([bless \$n]);
     }
 
     my $custom_bases = @bases ? 1 : 0;
@@ -18480,10 +18479,7 @@ sub cyclotomic_factor {
         _valid(\(@bases));
         my %seen;
         @bases = grep { defined && Math::GMPz::Rmpz_cmp_ui($_, 1) > 0 && !$seen{Math::GMPz::Rmpz_get_str($_, 36)}++ } map { _any2mpz($$_) } @bases;
-        @bases or do {
-            my $copy = Math::GMPz::Rmpz_init_set($n);
-            return _array([bless \$copy]);
-        };
+        @bases or return _array([bless \$n]);
     }
 
     $n = Math::GMPz::Rmpz_init_set($n);    # mutable copy
@@ -30243,10 +30239,10 @@ sub _run_special_methods {
             {
              mp1  => $mp1,
              b5   => $mp1->mul(_set_int(5)),
-             b1e2 => $mp1->mul(_set_int(1e2)),
-             b1e3 => $mp1->mul(_set_int(1e3)),
-             b1e4 => $mp1->mul(_set_int(1e4)),
-             b1e5 => $mp1->mul(_set_int(1e5)),
+             b1e2 => $mp1->mul(_set_int(100)),
+             b1e3 => $mp1->mul(_set_int(1_000)),
+             b1e4 => $mp1->mul(_set_int(10_000)),
+             b1e5 => $mp1->mul(_set_int(100_000)),
              two  => $mp1->mul(TWO),
             };
         };
@@ -30258,14 +30254,13 @@ sub _run_special_methods {
     return if _collect_factors($n->trial_factor($b->{b1e5}),  $ctx);
     return if _collect_factors($n->germain_factor,            $ctx);
     return if _collect_factors($n->holf_factor($b->{b1e4}),   $ctx);
-    return if _collect_factors($n->fermat_factor($b->{b1e4}), $ctx);
+    return if _collect_factors($n->fermat_factor($b->{b1e3}), $ctx);
 
     my $bits = Math::GMPz::Rmpz_sizeinbase($z, 2);
-    if ($bits <= 1500) {
+
+    if ($bits <= 500) {    # slow
         return if _collect_factors($n->flt_factor($b->{b1e2}), $ctx);
     }
-
-    return if _collect_factors($n->phi_finder_factor($b->{b1e4}), $ctx);
 
     my $isqrt_log2 = CORE::int(CORE::sqrt($bits));
     my $mp1        = $b->{mp1};
@@ -30277,10 +30272,13 @@ sub _run_special_methods {
     return if _collect_factors($n->cop_factor($mp1->mul(_set_int($isqrt_log2))),      $ctx);
 
     if ($bits <= 1500) {
-        return if _collect_factors($n->cyclotomic_factor(TEN, TWO, THREE, FOUR), $ctx);
+        return if _collect_factors($n->cyclotomic_factor(), $ctx);
     }
 
-    _collect_factors($n->pell_factor($b->{b1e3}), $ctx);
+    return if _collect_factors($n->phi_finder_factor($b->{b1e3}), $ctx);
+    return if _collect_factors($n->pell_factor($b->{b1e2}),       $ctx);
+
+    return;
 }
 
 sub _apply_recursive_methods {
