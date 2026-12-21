@@ -30075,190 +30075,325 @@ sub sophie_germain_factor {
 
 *germain_factor = \&sophie_germain_factor;
 
-sub _is_small_number {
+sub _mpz_key {
+    my ($x) = @_;
+
+    # Base 36 is the highest base allowed by Rmpz_get_str; shorter and faster than base 10.
+    return ref($x) ? Math::GMPz::Rmpz_get_str($x, 36) : $x;
+}
+
+sub _is_small_mpz {
     my ($z) = @_;
-    return Math::GMPz::Rmpz_fits_ulong_p($z)
+    return
+         !ref($z)
+      || Math::GMPz::Rmpz_fits_ulong_p($z)
       || Math::GMPz::Rmpz_sizeinbase($z, 2) <= SMALL_NUMBER_MAX_BITS;
 }
 
-sub _get_recursive_factors {
-    my ($factor, $rec_tried, $n) = @_;
+sub _factor_small {
+    my ($z) = @_;
+    local $SPECIAL_FACTORS = 0;
 
-    return () if ($rec_tried->{$$factor}++ || $factor->sqr->gt($n));
+    if (!ref($z)) {
+        return map { my $v = $_; bless \$v } _factor($z);
+    }
 
-    say STDERR "Recursively factoring: $$factor" if $VERBOSE;
-    return @{$factor->special_factors};
+    return () if Math::GMPz::Rmpz_sgn($z) <= 0;
+
+    return Math::GMPz::Rmpz_fits_ulong_p($z)
+      ? map { my $v = $_; bless \$v } _factor(Math::GMPz::Rmpz_get_ui($z))
+      : map { _set_int($_) } _factor(Math::GMPz::Rmpz_get_str($z, 10));
 }
 
-sub _is_trivial_factor {
-    my ($factor) = @_;
-    return (!ref($$factor) or Math::GMPz::Rmpz_sizeinbase($$factor, 2) <= SMALL_NUMBER_MAX_BITS or _is_prob_prime($$factor));
+sub _extract_perfect_power {
+    my ($num, $z) = @_;
+    return () unless ref($z) && Math::GMPz::Rmpz_perfect_power_p($z);
+
+    my $exp = CORE::int($num->perfect_power);
+    return () unless $exp > 1;
+
+    my $root = Math::GMPz::Rmpz_init();
+    Math::GMPz::Rmpz_root($root, $z, $exp);
+    return (bless(\$root), $exp);
 }
 
-sub _create_collector {
-    my ($factors, $rec_tried, $factorized_ref, $n) = @_;
+sub _collect_factors {
+    my ($result, $ctx) = @_;
+    return 0 unless defined($result) && @$result >= 2;
 
-    return sub {
-        my ($f) = @_;
-        my @arr = @$f;
-        my $rem = pop(@arr);
+    my ($factors, $rec_tried, $sqrt_n, $rec_m) = @$ctx;
 
-        return unless @arr;
-        push(@$factors, @arr);
-        push(@arr,      $rem);
+    # Reject degenerate splits such as [1, n]
+    my @valid = grep {
+        my $v = $$_;
+        ref($v) ? Math::GMPz::Rmpz_cmp_ui($v, 1) > 0 : $v > 1
+    } @$result;
+    return 0 if @valid < 2;
 
-        while (@arr) {
-            my $factor = shift(@arr);
+    my (@queue, %seen);
+    for my $item (@valid) {
+        push @$factors, $item;
+        my $k = _mpz_key($$item);
+        push @queue, $item unless $seen{$k}++;
+    }
 
-            if (_is_trivial_factor($factor)) {
-                $$factorized_ref ||= 1;
-            }
-            else {
-                my @new_factors = _get_recursive_factors($factor, $rec_tried, $n);
+    my $all_factored = 1;
+    while (@queue) {
+        my $factor = shift @queue;
+        my $val    = $$factor;
 
-                if (@new_factors >= 2) {
-                    push @arr,      @new_factors;
-                    push @$factors, @new_factors;
+        next if (   !ref($val)
+                 || Math::GMPz::Rmpz_sizeinbase($val, 2) <= SMALL_NUMBER_MAX_BITS
+                 || _is_prob_prime($val));
+
+        my $key = _mpz_key($val);
+
+        # f^2 <= n <=> f <= floor(sqrt(n)) for non-negative integers
+        if (!$rec_tried->{$key}++ && Math::GMPz::Rmpz_cmp($val, $sqrt_n) <= 0) {
+            say STDERR "Recursively factoring: $val" if $VERBOSE;
+            my $sub = $factor->special_factors($rec_m);
+            if ($sub && @$sub >= 2) {
+                push @$factors, @$sub;
+                for my $sf (@$sub) {
+                    my $sk = _mpz_key($$sf);
+                    push @queue, $sf unless $seen{$sk}++;
                 }
-                elsif ($factor->is_perfect_power) {
-                    my @perfect = (($factor->perfect_root) x CORE::int($factor->perfect_power));
-                    push @arr,      @perfect;
-                    push @$factors, @perfect;
-                }
-                else {
-                    $$factorized_ref = 0;
-                    last;
-                }
+                next;
             }
         }
-    };
-}
 
-sub _try_factorization_methods {
-    my ($n, $mp1, $collector, $factorized_ref) = @_;
-
-    my @methods = (
-                   sub { $n->is_perfect_power ? [($n->perfect_root) x CORE::int($n->perfect_power)] : undef },
-                   sub { $n->trial_factor($mp1->mul(_set_int(1e5))) },
-                   sub { $n->germain_factor },
-                   sub { $n->holf_factor($mp1->mul(_set_int(1e4))) },
-                   sub { $n->fermat_factor($mp1->mul(_set_int(1e3))) },
-                   ($n->len->lt(_set_int(500)) ? sub { $n->flt_factor($mp1->mul(_set_int(1e2))) } : ()),
-                   sub { $n->phi_finder_factor($mp1->mul(_set_int(1e3))) },
-                   sub { $n->dop_factor($mp1->mul($n->ilog2->isqrt)->mul(TWO)) },
-                   sub { $n->miller_factor($mp1->mul(_set_int(5))) },
-                   sub { $n->fibonacci_factor },
-                   sub { $n->lucas_factor(undef, $mp1->mul(TWO)) },
-                   sub { $n->cop_factor($mp1->mul($n->ilog2->isqrt->shift_right(ONE))) },
-                   sub { $n->pell_factor($mp1->mul(_set_int(1e3))) },
-                  );
-
-    for my $method (@methods) {
-        last if $$factorized_ref;
-        my $result = $method->();
-        $collector->($result) if defined($result);
+        if (my ($root, $exp) = _extract_perfect_power($factor, $val)) {
+            push @$factors, ($root) x $exp;
+            my $rk = _mpz_key($$root);
+            push @queue, $root unless $seen{$rk}++;
+        }
+        else {
+            $all_factored = 0;
+        }
     }
+
+    return $all_factored;
 }
 
 sub _separate_factors {
     my ($factors) = @_;
-    my (@prime, @composite);
+    my (@primes, @composites);
 
     for my $f (@$factors) {
-        if (_is_prob_prime($$f)) {
-            push @prime, $f;
+        my $val = $$f;
+        if (_is_prob_prime($val)) {
+            push @primes, $f;
         }
-        elsif (!ref($$f) or Math::GMPz::Rmpz_sizeinbase($$f, 2) <= SMALL_NUMBER_MAX_BITS) {
-            local $SPECIAL_FACTORS = 0;
-            push @prime, map { _set_int($_) } _factor($$f);
+        elsif (_is_small_mpz($val)) {
+            push @primes, _factor_small($val);
         }
         else {
-            push @composite, $f;
+            push @composites, $f;
         }
     }
 
-    return (\@prime, \@composite);
+    return (\@primes, \@composites);
 }
 
 sub _build_factorization_blocks {
     my ($m) = @_;
 
-    return (
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->fermat_factor($m->mul(_set_int(1e3))) }),
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->holf_factor($m->mul(_set_int(1e4))) }),
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->pell_factor($m->mul(_set_int(5e2))) }),
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->flt_factor(_set_int(_random_prime(1e4)), $m->mul(_set_int(1e2))) }),
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->pm1_factor($m->mul(_set_int(20000)), $m->mul(_set_int(200000))) }),
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->ecm_factor($m->mul(_set_int(600)),  $m->mul(_set_int(20))) }),
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->ecm_factor($m->mul(_set_int(2000)), $m->mul(_set_int(10))) }),
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->pm1_factor($m->mul(_set_int(1e5))) }),
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->pp1_factor($m->mul(_set_int(5e4))) }),
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->pbrent_factor($m->mul(_set_int(1e5))) }),
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->chebyshev_factor($m->mul(_set_int(5e3))) }),
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->cyclotomic_factor(TEN) }),
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->cyclotomic_factor(TWO) }),
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->phi_finder_factor($m->mul(_set_int(1e2))) }),
-           );
+    my $b10  = $m->mul(_set_int(10));
+    my $b20  = $m->mul(_set_int(20));
+    my $b1e2 = $m->mul(_set_int(1e2));
+    my $b5e2 = $m->mul(_set_int(5e2));
+    my $b6e2 = $m->mul(_set_int(600));
+    my $b2e3 = $m->mul(_set_int(2000));
+    my $b5e3 = $m->mul(_set_int(5e3));
+    my $b1e4 = $m->mul(_set_int(1e4));
+    my $b2e4 = $m->mul(_set_int(20000));
+    my $b5e4 = $m->mul(_set_int(5e4));
+    my $b1e5 = $m->mul(_set_int(1e5));
+    my $b2e5 = $m->mul(_set_int(200000));
+
+    return [Sidef::Types::Block::Block->new(code => sub { $_[0]->fermat_factor($b1e4) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->holf_factor($b1e4) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->pell_factor($b5e2) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->flt_factor(_set_int(_random_prime(1e4)), $b1e2) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->pm1_factor($b2e4, $b2e5) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->ecm_factor($b6e2, $b20) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->ecm_factor($b2e3, $b10) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->pm1_factor($b1e5) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->pp1_factor($b5e4) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->pbrent_factor($b1e5) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->chebyshev_factor($b5e3) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->phi_finder_factor($b1e2) }),
+           ];
+}
+
+use constant {
+              _SPECIAL_FACTORS_CACHE_GEN_MAX => 4096,    # retains 2048..4096 entries in steady state
+              _BOUNDS_CACHE_GEN_MAX          => 64,      # retains 64..128 entries in steady state
+              _BLOCKS_CACHE_GEN_MAX          => 32,      # retains 32..64 entries in steady state
+             };
+
+sub _run_special_methods {
+    my ($n, $z, $m, $m_key, $ctx) = @_;
+
+    state $bounds_hot  = {};
+    state $bounds_cold = {};
+
+    # Hot hit: single hash lookup, zero writes, zero subroutine calls.
+    my $b = $bounds_hot->{$m_key};
+    unless ($b) {
+        $b = delete($bounds_cold->{$m_key}) // do {
+            my $mp1 = $m->inc;
+            {
+             mp1  => $mp1,
+             b5   => $mp1->mul(_set_int(5)),
+             b1e2 => $mp1->mul(_set_int(1e2)),
+             b1e3 => $mp1->mul(_set_int(1e3)),
+             b1e4 => $mp1->mul(_set_int(1e4)),
+             b1e5 => $mp1->mul(_set_int(1e5)),
+             two  => $mp1->mul(TWO),
+            };
+        };
+        ($bounds_cold, $bounds_hot) = ($bounds_hot, {})
+          if keys(%$bounds_hot) >= _BOUNDS_CACHE_GEN_MAX;
+        $bounds_hot->{$m_key} = $b;
+    }
+
+    return if _collect_factors($n->trial_factor($b->{b1e5}),  $ctx);
+    return if _collect_factors($n->germain_factor,            $ctx);
+    return if _collect_factors($n->holf_factor($b->{b1e4}),   $ctx);
+    return if _collect_factors($n->fermat_factor($b->{b1e4}), $ctx);
+
+    my $bits = Math::GMPz::Rmpz_sizeinbase($z, 2);
+    if ($bits <= 2000) {
+        return if _collect_factors($n->flt_factor($b->{b1e2}),                   $ctx);
+        return if _collect_factors($n->cyclotomic_factor(TEN, TWO, THREE, FOUR), $ctx);
+    }
+
+    return if _collect_factors($n->phi_finder_factor($b->{b1e3}), $ctx);
+
+    # floor(log2(z)) = bits - 1; float64 sqrt is exact for all practical bit lengths.
+    my $isqrt_log2 = CORE::int(sqrt($bits - 1));
+    my $mp1        = $b->{mp1};
+
+    return if _collect_factors($n->dop_factor($mp1->mul(_set_int($isqrt_log2 << 1))), $ctx);
+    return if _collect_factors($n->miller_factor($b->{b5}),                           $ctx);
+    return if _collect_factors($n->fibonacci_factor,                                  $ctx);
+    return if _collect_factors($n->lucas_factor(undef, $b->{two}),                    $ctx);
+    return if _collect_factors($n->cop_factor($mp1->mul(_set_int($isqrt_log2 >> 1))), $ctx);
+    _collect_factors($n->pell_factor($b->{b1e3}), $ctx);
 }
 
 sub _apply_recursive_methods {
-    my ($composite, $m) = @_;
+    my ($composites, $m, $m_key) = @_;
 
-    state $methods = {};
-    $methods->{$m} //= [_build_factorization_blocks($m)];
+    state $blocks_hot  = {};
+    state $blocks_cold = {};
 
-    for my $block (@{$methods->{$m}}) {
-        $composite = [map { @{$_->factor($block)} } @$composite];
+    # Hot hit: single hash lookup, zero writes, zero subroutine calls.
+    my $blocks = $blocks_hot->{$m_key};
+    unless ($blocks) {
+        $blocks = delete($blocks_cold->{$m_key}) // _build_factorization_blocks($m);
+        ($blocks_cold, $blocks_hot) = ($blocks_hot, {})
+          if keys(%$blocks_hot) >= _BLOCKS_CACHE_GEN_MAX;
+        $blocks_hot->{$m_key} = $blocks;
     }
 
-    return $composite;
-}
+    # Deduplicate active composites while preserving multiplicity.
+    my (@resolved, %active);
+    for my $f (@$composites) {
+        my $k = _mpz_key($$f);
+        $active{$k} = [$f, ($active{$k} ? $active{$k}[1] : 0) + 1];
+    }
 
-sub _factorize_small {
-    my ($z) = @_;
-    local $SPECIAL_FACTORS = 0;
+    for my $block (@$blocks) {
+        last unless %active;
+        my %next;
 
-    my @factors =
-      Math::GMPz::Rmpz_fits_ulong_p($z)
-      ? map { bless \$_ } _factor(Math::GMPz::Rmpz_get_ui($z))
-      : map { _set_int($_) } _factor(Math::GMPz::Rmpz_get_str($z, 10));
+        for my $entry (values %active) {
+            my ($comp, $mult) = @$entry;
+            for my $f (@{$comp->factor($block)}) {
+                my $val = $$f;
+                if (_is_prob_prime($val)) {
+                    push @resolved, ($f) x $mult;
+                }
+                elsif (_is_small_mpz($val)) {
+                    my @sm = _factor_small($val);
+                    push @resolved, (@sm) x $mult;
+                }
+                else {
+                    my $k = _mpz_key($val);
+                    $next{$k} = [$f, ($next{$k} ? $next{$k}[1] : 0) + $mult];
+                }
+            }
+        }
 
-    return _array(\@factors);
+        %active = %next;
+    }
+
+    push @resolved, map { ($_->[0]) x $_->[1] } values %active;
+    return \@resolved;
 }
 
 sub special_factors {
     my ($n, $m) = @_;
 
-    # Initialize and validate parameters
     $m = defined($m) ? do { ref($m) eq __PACKAGE__ or _valid(\$m); $m } : ONE;
     my $z = _any2mpz($$n) // return _array();
+    return _array()                    if Math::GMPz::Rmpz_sgn($z) <= 0;
+    return _array([_factor_small($z)]) if _is_small_mpz($z);
 
-    return _array() if Math::GMPz::Rmpz_sgn($z) <= 0;
+    state $cache_hot  = {};
+    state $cache_cold = {};
 
-    # Handle small numbers directly
-    return _factorize_small($z) if _is_small_number($z);
+    my $m_key     = _mpz_key($$m);
+    my $cache_key = _mpz_key($z) . ':' . $m_key;
 
-    # Handle prime numbers
-    return _array([bless \$z]) if _is_prob_prime($z);
+    # Hot hit: single hash lookup (faster than exists + fetch), zero writes.
+    if (my $hit = $cache_hot->{$cache_key}) {
+        return _array([@$hit]);
+    }
 
-    # Main factorization
-    my (@factors, %rec_tried, $factorized);
-    my $mp1 = $m->inc;
+    # Cold hit: promote to hot generation and delete from cold to keep generations disjoint.
+    if (my $hit = delete $cache_cold->{$cache_key}) {
+        ($cache_cold, $cache_hot) = ($cache_hot, {})
+          if keys(%$cache_hot) >= _SPECIAL_FACTORS_CACHE_GEN_MAX;
+        $cache_hot->{$cache_key} = $hit;
+        return _array([@$hit]);
+    }
 
-    # Collect factors using various methods
-    my $collect_factors = _create_collector(\@factors, \%rec_tried, \$factorized, $n);
+    my $res;
+    if (_is_prob_prime($z)) {
+        $res = [bless \$z];
+    }
+    elsif (my ($root, $exp) = _extract_perfect_power($n, $z)) {
 
-    _try_factorization_methods($n, $mp1, $collect_factors, \$factorized);
+        # n = r^k => repeat each factor of r k times, bypassing all other methods on n.
+        $res = [map { ($_) x $exp } @{$root->special_factors($m)}];
+    }
+    else {
+        my (@factors, %rec_tried);
+        my $sqrt_n = Math::GMPz::Rmpz_init();
+        Math::GMPz::Rmpz_sqrt($sqrt_n, $z);
 
-    # Process factors
-    @factors = @{$n->gcd_factors(_array([@factors]))};
-    my ($prime_factors, $composite_factors) = _separate_factors(\@factors);
+        my $rec_m = $m->is_positive ? ONE : ZERO;
+        _run_special_methods($n, $z, $m, $m_key, [\@factors, \%rec_tried, $sqrt_n, $rec_m]);
 
-    # Apply recursive methods if needed
-    $composite_factors = _apply_recursive_methods($composite_factors, $m)
-      if (@$composite_factors && $m->is_positive);
+        my $refined = $n->gcd_factors(_array(\@factors));
+        my ($primes, $composites) = _separate_factors($refined);
 
-    return $n->gcd_factors(_array([@$prime_factors, @$composite_factors]));
+        if (@$composites && $m->is_positive) {
+            $composites = _apply_recursive_methods($composites, $m, $m_key);
+        }
+
+        $res = [@{$n->gcd_factors(_array([@$primes, @$composites]))}];
+    }
+
+    # Rotate before storing so this entry survives at least one full generation.
+    ($cache_cold, $cache_hot) = ($cache_hot, {})
+      if keys(%$cache_hot) >= _SPECIAL_FACTORS_CACHE_GEN_MAX;
+    $cache_hot->{$cache_key} = $res;
+
+    return _array([@$res]);
 }
 
 *special_factor = \&special_factors;
