@@ -24803,314 +24803,719 @@ sub is_safe_prime {
      && Math::Prime::Util::GMP::is_almost_extra_strong_lucas_pseudoprime($t)) ? $TRUE : $FALSE;
 }
 
-sub _pollard_rho_factor {
-    my ($r, $reps) = @_;
+# Removes all higher powers of each prime in @$primes_ref from $cofactor (without mutating it).
+# Returns ($reduced_mpz, @removed_primes). Set $assume_prime = 1 when entries are already verified prime.
+sub _strip_prime_powers {
+    my ($cofactor, $primes_ref, $assume_prime) = @_;
+
+    # Blessed GMPz copy: handles any ref type safely, auto-frees via DESTROY(), and never mutates input
+    my $mpz_cofactor =
+      ref($cofactor)
+      ? Math::GMPz::Rmpz_init_set(_any2mpz($cofactor))
+      : Math::GMPz::Rmpz_init_set_str("$cofactor", 10);
+
+    state $mpz_prime = Math::GMPz::Rmpz_init_nobless();
+    my (%seen, @removed);
+
+    foreach my $p (@$primes_ref) {
+        my $p_str = "$p";
+        next if $seen{$p_str}++;
+        next if !$assume_prime && !_is_prob_prime($p_str);
+
+        Math::GMPz::Rmpz_set_str($mpz_prime, $p_str, 10);
+        my $mult = Math::GMPz::Rmpz_remove($mpz_cofactor, $mpz_cofactor, $mpz_prime);
+        push @removed, ($p_str) x $mult if $mult > 0;
+
+        last if Math::GMPz::Rmpz_cmp_ui($mpz_cofactor, 1) == 0;
+    }
+
+    return ($mpz_cofactor, @removed);
+}
+
+# Appends newly discovered prime factors to @$dest_ref (deduplicating via %$seen_ref when
+# counting distinct primes) and returns how many counted toward $needed_k.
+sub _record_factors {
+    my ($new_ref, $dest_ref, $seen_ref, $with_multiplicity, $keep_list) = @_;
+
+    if ($with_multiplicity) {
+        push @$dest_ref, @$new_ref if $keep_list;
+        return scalar(@$new_ref);
+    }
+
+    my $added = 0;
+    foreach my $f (@$new_ref) {
+        my $f_str = "$f";
+        next if $seen_ref->{$f_str}++;
+        push @$dest_ref, $f_str if $keep_list;
+        $added++;
+    }
+    return $added;
+}
+
+# Factors small/medium parts of $cofactor using Brent's variant of Pollard's rho
+# (falling back to standard rho). Returns ($remaining_cofactor, @prime_factors).
+sub _factor_with_pollard_rho {
+    my ($cofactor, $iterations) = @_;
+
+    $cofactor = Math::GMPz::Rmpz_get_str(_any2mpz($cofactor), 10) if ref($cofactor);
+    return ($cofactor)                                            if $cofactor eq '0' || $cofactor eq '1';
 
     my @factors;
+    my $iter_sq = Math::Prime::Util::GMP::mulint($iterations, $iterations);
 
-    while (1) {
-        my @f = Math::Prime::Util::GMP::pbrent_factor($r, $reps);
+    # When $cofactor < $iterations^2, finish directly rather than running Pollard's rho
+    if (Math::Prime::Util::GMP::cmpint($cofactor, $iter_sq) < 0) {
+        return ('1', _factor($cofactor));
+    }
 
-        if (scalar(@f) == 1) {
-            @f = Math::Prime::Util::GMP::prho_factor($r, $reps);
-        }
+    while ($cofactor ne '1') {
+        my @batch  = Math::Prime::Util::GMP::pbrent_factor($cofactor, $iterations);
+        my $method = 'pbrent_factor';
 
-        $r = pop @f;
-        my @new_factors;
+        if (@batch <= 1) {
+            $cofactor = "$batch[0]" if @batch;
+            last                    if $cofactor eq '1';
 
-        if (@f) {
-            say STDERR "pbrent_factor(r, $reps): @f" if $VERBOSE;
-            @new_factors = map { _is_prob_prime($_) ? $_ : _factor($_) } @f;
-            push @factors, @new_factors;
-        }
+            if (Math::Prime::Util::GMP::cmpint($cofactor, $iter_sq) < 0) {
+                push @factors, _factor($cofactor);
+                $cofactor = '1';
+                last;
+            }
+            if ($iterations >= 1e4 && _is_prob_prime($cofactor)) {
+                push @factors, $cofactor;
+                $cofactor = '1';
+                last;
+            }
 
-        foreach my $p (@new_factors) {
-            my $v = Math::Prime::Util::GMP::valuation($r, $p);
-            if ($v > 0) {
-                push @factors, ($p) x $v;
-                $r = Math::Prime::Util::GMP::divint($r, Math::Prime::Util::GMP::powint($p, $v));
+            last unless @batch;
+
+            @batch  = Math::Prime::Util::GMP::prho_factor($cofactor, $iterations);
+            $method = 'prho_factor';
+            if (@batch <= 1) {
+                $cofactor = "$batch[0]" if @batch;
+                last;
             }
         }
 
-        if ($r < $reps * $reps) {
-            push @factors, _factor($r);
-            $r = 1;
+        # Select the numerically largest element as the remaining cofactor instead of assuming sort order
+        my $max_idx = 0;
+        my $max_len = CORE::length($batch[0]);
+        for my $i (1 .. $#batch) {
+            my $len = CORE::length($batch[$i]);
+            if ($len > $max_len || ($len == $max_len && $batch[$i] gt $batch[$max_idx])) {
+                $max_idx = $i;
+                $max_len = $len;
+            }
+        }
+        $cofactor = splice(@batch, $max_idx, 1);
+
+        say STDERR "$method(r, $iterations): @batch" if $VERBOSE;
+
+        my @prime_batch = map { _is_prob_prime($_) ? $_ : _factor($_) } @batch;
+        push @factors, @prime_batch;
+
+        my ($stripped, @extra) = _strip_prime_powers($cofactor, \@prime_batch, 1);
+        if (@extra) {
+            push @factors, @extra;
+            $cofactor = Math::GMPz::Rmpz_get_str($stripped, 10);
+        }
+        last if $cofactor eq '1';
+
+        if (Math::Prime::Util::GMP::cmpint($cofactor, $iter_sq) < 0) {
+            push @factors, _factor($cofactor);
+            $cofactor = '1';
             last;
         }
-        elsif ($reps >= 1e4 and _is_prob_prime($r)) {
-            push @factors, $r;
-            $r = 1;
+        elsif ($iterations >= 1e4 && _is_prob_prime($cofactor)) {
+            push @factors, $cofactor;
+            $cofactor = '1';
             last;
         }
-
-        @f or last;
     }
 
-    return ($r, @factors);
+    return ($cofactor, @factors);
 }
 
-# Helper function to consolidate size threshold checks
-sub _should_break_trial_division {
-    my ($j, $r_size) = @_;
+# Bit-length cutoffs at which trial division at 10^$exp hands off to full factoring
+sub _exceeds_trial_division_cutoff {
+    my ($exp, $bit_len) = @_;
 
-    return 1 if $j >= 4 && $r_size <= 83;                  # <= 25 digits
-    return 1 if $j >= 5 && $r_size <= 100;                 # <= 30 digits
-    return 1 if $j >= 6 && $r_size <= 133;                 # <= 40 digits
-    return 1 if $j >= 7 && $r_size <= 150;                 # <= 45 digits
-    return 1 if $j >= 8 && $r_size <= 200;                 # <= 60 digits
-    return 1 if $j >= 8 && $r_size <= 250 && $USE_YAFU;    # <= 75 digits
+    state $cutoffs = [0, 0, 0, 0, 83, 100, 133, 150];    # <= 25, 30, 40, 45 decimal digits
 
-    return 0;
+    return 0 if $exp < 4;
+    my $max_bits = ($exp >= 8) ? 200 : $cutoffs->[$exp];    # <= 60 digits
+    return ($bit_len <= $max_bits ? 1 : 0);
 }
 
-sub _process_special_factors {
-    my ($n_obj, $k, $count, $trial_limit, $trial_factors_ref, $j, $type) = @_;
+# Extracts perfect-power roots r = a^e (e >= 2) without mutating $cofactor.
+#   - For Omega ($with_multiplicity = 1): Omega(a^e) = e * Omega(a), so e must divide $$needed_k_ref;
+#     returns () immediately if impossible, otherwise divides $$needed_k_ref by e.
+#   - For omega ($with_multiplicity = 0): omega(a^e) = omega(a), so $$needed_k_ref is unchanged.
+# Returns ($reduced_mpz, $was_reduced), or () when mathematically impossible.
+sub _reduce_perfect_power {
+    my ($cofactor, $needed_k_ref, $with_multiplicity) = @_;
 
-    my @special_factors = @{$n_obj->special_factors(_set_int($j - 6))};
-    my @gcd_factors     = @{$n_obj->gcd_factors(_array([@special_factors, map { _set_int($_) } @$trial_factors_ref]))};
+    my $cur     = $cofactor;
+    my $reduced = 0;
 
-    if ($type eq 'almost' && scalar(@gcd_factors) > $k) {
-        return {result => 0};
-    }
-
-    my (@prime_factors, @composite_factors);
-
-    # Separate prime and composite factors
-    foreach my $f (@gcd_factors) {
-        if (_is_prob_prime($$f)) {
-            push @prime_factors, $f;
+    # GMP's perfect-square filter rejects >99% of non-squares via small-modulus residues
+    while (Math::GMPz::Rmpz_perfect_square_p($cur)) {
+        if ($with_multiplicity) {
+            return () if $$needed_k_ref & 1;
+            $$needed_k_ref >>= 1;
         }
-        elsif (Math::GMPz::Rmpz_sizeinbase(_any2mpz($$f), 2) <= MEDIUM_NUMBER_MAX_BITS) {
-            push @prime_factors, map { _set_int($_) } _factor($$f);
+        my $root_sq = Math::GMPz::Rmpz_init();    # Blessed: auto-freed by DESTROY()
+        Math::GMPz::Rmpz_sqrt($root_sq, $cur);
+        $cur     = $root_sq;
+        $reduced = 1;
+    }
+
+    return ($cur, $reduced) unless Math::GMPz::Rmpz_perfect_power_p($cur);
+
+    # Once squares are stripped, any remaining power exponent has an odd prime factor >= 3.
+    # For Omega, a power-of-2 target has no odd prime divisors, so reject immediately.
+    if ($with_multiplicity && ($$needed_k_ref & ($$needed_k_ref - 1)) == 0) {
+        return ();
+    }
+
+    state $root = Math::GMPz::Rmpz_init_nobless();
+    state $rem  = Math::GMPz::Rmpz_init_nobless();
+
+    # Since 3^12 = 531441 > 524288 = 2^19, odd r >= 3^e requires e <= floor(12 * bitlen / 19)
+    my $bits  = Math::GMPz::Rmpz_sizeinbase($cur, 2);
+    my $limit = Math::GMPz::Rmpz_odd_p($cur) ? int((12 * $bits) / 19) : $bits - 1;
+    return ($cur, $reduced) if $limit < 3;
+
+    # Test odd exponent candidates: 3, then 6j +/- 1 (covers all odd primes)
+    my $checked_three = 0;
+
+    for (my $base = 5 ; !$checked_three || $base <= $limit ;) {
+        my @step;
+        if ($checked_three) {
+            @step = ($base, $base + 2);
+            $base += 6;
         }
         else {
-            push @composite_factors, $f;
+            @step          = (3);
+            $checked_three = 1;
         }
-    }
 
-    my $omega_lb = scalar(@prime_factors);
-    foreach my $f (@composite_factors) {
+        foreach my $e (@step) {
+            last if $e > $limit;
 
-        my $e = _prime_power_factor($$f);
+            while (1) {
+                Math::GMPz::Rmpz_rootrem($root, $rem, $cur, $e);
+                last if Math::GMPz::Rmpz_sgn($rem) != 0;
 
-        if ($e) {
-            $omega_lb += ($type eq 'almost') ? $e : 1;
-        }
-        else {
-            $omega_lb += 2;
-        }
-    }
-
-    return {result => 0} if ($omega_lb > $k);
-
-    my $prod      = Sidef::Types::Number::Number::prod(@prime_factors);
-    my $c         = $n_obj->idiv($prod);
-    my $remainder = _any2mpz($$c);
-
-    @$trial_factors_ref =
-      ($type eq 'omega')
-      ? List::Util::uniq(map { "$$_" } @prime_factors)
-      : map { $$_ } @prime_factors;
-
-    $count = scalar(@$trial_factors_ref);
-
-    return {result => ($count == $k)} if Math::GMPz::Rmpz_cmp_ui($remainder, 1) == 0;
-    return {result => 0}              if $count >= $k;
-
-    # Validate against remaining capacity
-    state $t = Math::GMPz::Rmpz_init_nobless();
-    Math::GMPz::Rmpz_set_str($t, "$trial_limit", 10);
-    Math::GMPz::Rmpz_nextprime($t, $t);
-    Math::GMPz::Rmpz_pow_ui($t, $t, $k - $count);
-    return {result => 0} if Math::GMPz::Rmpz_cmp($remainder, $t) < 0;
-
-    # Check for sufficiently large composite factors
-    if ($j <= 8 && @composite_factors) {
-        my $min_size = FACTORDB_MIN;
-        if (Math::GMPz::Rmpz_sizeinbase(_any2mpz(${$composite_factors[-1]}), 10) > $min_size) {
-            return {count => $count, remainder => $remainder, continue => 1};
-        }
-    }
-
-    # Break down remaining composites
-    foreach my $f (@composite_factors) {
-        push @prime_factors, _factor($$f);
-    }
-
-    $count =
-      ($type eq 'omega')
-      ? scalar(List::Util::uniq(map { ref($_) ? "$$_" : $_ } @prime_factors))
-      : scalar(@prime_factors);
-
-    return {result => ($count == $k)};
-}
-
-sub _is_k_prime {
-    my ($n_obj, $k, $type) = @_;
-
-    $k = defined($k) ? do { ref($k) eq __PACKAGE__ or _valid(\$k); _any2ui($$k) // return $FALSE } : 2;
-
-    # Handle trivial/special cases using the original object instance
-    return $n_obj->is_one                                                if $k == 0;
-    return $type eq 'almost' ? $n_obj->is_prime : $n_obj->is_prime_power if $k == 1;
-    return $n_obj->is_semiprime                                          if $k == 2 && $type eq 'almost' && !ref($$n_obj);
-
-    # Sanitize and assign to a new GMP value to preserve the $n_obj
-    my $n_val = _sanitize_mpz($$n_obj) // return $FALSE;
-    return $FALSE if Math::GMPz::Rmpz_sgn($n_val) <= 0;
-
-    my $size = Math::GMPz::Rmpz_sizeinbase($n_val, 2);
-
-    # Type-specific mathematical bounds checks
-    if ($type eq 'almost') {
-        return $FALSE if $k >= $size;    # Smallest k-almost prime is 2^k
-    }
-    elsif ($type eq 'omega') {
-        return $FALSE if Math::GMPz::Rmpz_cmp($n_val, _cached_pn_primorial($k)) < 0;
-    }
-    else {
-        die "Invalid type: <<$type>>";
-    }
-
-    # Fast path for small numbers using Math::Prime::Util
-    if (HAS_PRIME_UTIL && Math::GMPz::Rmpz_fits_ulong_p($n_val)) {
-        my $val = Math::GMPz::Rmpz_get_ui($n_val);
-        my $result =
-          ($type eq 'almost')
-          ? Math::Prime::Util::is_almost_prime($k, $val)
-          : Math::Prime::Util::is_omega_prime($k, $val);
-        return $result ? $TRUE : $FALSE;
-    }
-
-    if (my $pp = _prime_power_factor($n_val)) {
-        return (($type eq 'almost' ? ($pp == $k) : ($k == 1)) ? $TRUE : $FALSE);
-    }
-
-    my $count     = 0;
-    my $remainder = $n_val;
-    my $min_size  = (INTSIZE == 32) ? 32 : 40;
-
-    # Heavy lifting for large numbers
-    if ($size >= $min_size) {
-
-        state $t = Math::GMPz::Rmpz_init_nobless();
-
-        my @trial_factors;
-        my $max_j = (INTSIZE == 32) ? 8 : 9;
-
-        foreach my $j (2 .. $max_j) {
-            my $trial_limit = Math::Prime::Util::GMP::powint(10, $j);
-            my ($r, @new_factors) = _primorial_trial_factor($remainder, $trial_limit);
-
-            # Conjectured approach (Pollard's rho)
-            my $max_conj_j = (INTSIZE == 32) ? 5 : 7;
-            if ($j <= $max_conj_j && $USE_CONJECTURES) {
-                my $r_base10_size = Math::GMPz::Rmpz_sizeinbase($r, 10);
-
-                if ($r_base10_size >= SPECIAL_FACTORS_MIN && $r_base10_size <= 500) {
-                    if ($j <= 2) {
-                        my ($rem, @f) = _pollard_rho_factor($r, 2 * $trial_limit);
-                        $trial_limit = Math::Prime::Util::GMP::mulint($trial_limit, $trial_limit);
-                        push @new_factors, @f;
-                        $r = $rem;
-                    }
-                    else {
-                        my $r_obj = _set_int($r);
-                        my $lim   = $r_obj->iroot(_set_int($k - $count))->inc;
-                        if (CORE::length("$lim") <= 20) {
-                            $trial_limit = $lim;
-                        }
-                        else {
-                            $trial_limit = _set_int($trial_limit)->sqr;
-                        }
-
-                        say STDERR "ECM trial limit: $trial_limit" if $VERBOSE;
-
-                        my $f   = $r_obj->factor_upto($trial_limit);
-                        my $rem = ${$f->pop};
-
-                        push @new_factors, ($type eq 'omega') ? (map { "$$_" } @$f) : (map { $$_ } @$f);
-                        $r = $rem;
-                    }
+                if ($with_multiplicity) {
+                    return () if $$needed_k_ref % $e != 0;
+                    $$needed_k_ref /= $e;
                 }
+
+                $cur     = Math::GMPz::Rmpz_init_set($root);    # Blessed copy: auto-freed by DESTROY()
+                $reduced = 1;
+
+                return ($cur, $reduced) unless Math::GMPz::Rmpz_perfect_power_p($cur);
+                if ($with_multiplicity && ($$needed_k_ref & ($$needed_k_ref - 1)) == 0) {
+                    return ();
+                }
+
+                $bits  = Math::GMPz::Rmpz_sizeinbase($cur, 2);
+                $limit = Math::GMPz::Rmpz_odd_p($cur) ? int((12 * $bits) / 19) : $bits - 1;
+                return ($cur, $reduced) if $limit < 3;
             }
 
-            push @trial_factors, @new_factors;
+            return ($cur, $reduced) if Math::GMPz::Rmpz_cmp_ui($root, 2) < 0;
+        }
+    }
 
-            if ($type eq 'omega') {
-                @trial_factors = List::Util::uniq(@trial_factors);
+    return ($cur, $reduced);
+}
+
+# Returns true if $cofactor is too small to be a product of $needed_k primes all > $lower_bound
+# (distinct primes when $with_multiplicity is false).
+sub _exceeds_factor_capacity {
+    my ($cofactor, $lower_bound, $needed_k, $with_multiplicity) = @_;
+
+    state $prod  = Math::GMPz::Rmpz_init_nobless();
+    state $p_mpz = Math::GMPz::Rmpz_init_nobless();
+
+    my $q0_str = _next_prime("$lower_bound");
+    Math::GMPz::Rmpz_set_str($prod, $q0_str, 10);
+
+    my $r_bits  = Math::GMPz::Rmpz_sizeinbase($cofactor, 2);
+    my $q0_bits = Math::GMPz::Rmpz_sizeinbase($prod,     2);
+
+    # O(1) bit bound: q0^m >= 2^(m * (q0_bits - 1)); if >= 2^r_bits > cofactor, impossible
+    return 1 if $r_bits <= $needed_k * ($q0_bits - 1);
+
+    if ($with_multiplicity) {
+        Math::GMPz::Rmpz_pow_ui($prod, $prod, $needed_k);
+        return Math::GMPz::Rmpz_cmp($cofactor, $prod) < 0 ? 1 : 0;
+    }
+
+    # Sharper O(1) bound for m >= 2 distinct odd primes >= q0:
+    # pairing i with (m-1-i) yields (prod q_i)^2 >= (q0 * (q0 + 2*(m-1)))^m.
+    if ($needed_k >= 2 && Math::GMPz::Rmpz_odd_p($prod)) {
+        Math::GMPz::Rmpz_add_ui($p_mpz, $prod, 2 * ($needed_k - 1));
+        my $u_bits = Math::GMPz::Rmpz_sizeinbase($p_mpz, 2);
+        return 1 if 2 * $r_bits <= $needed_k * ($q0_bits + $u_bits - 2);
+    }
+
+    # Multiply consecutive primes > $lower_bound and exit as soon as $prod > $cofactor
+    my $p = $q0_str;
+    for (1 .. $needed_k - 1) {
+        $p = _next_prime($p);
+        Math::GMPz::Rmpz_set_str($p_mpz, $p, 10);
+        Math::GMPz::Rmpz_mul($prod, $prod, $p_mpz);
+        return 1 if Math::GMPz::Rmpz_cmp($cofactor, $prod) < 0;
+    }
+
+    return Math::GMPz::Rmpz_cmp($cofactor, $prod) < 0 ? 1 : 0;
+}
+
+# Evaluates exact termination criteria for ($$cofactor_ref, $$needed_k_ref):
+#   - Uses $effective_bound for lower-bound pruning (cannot fit $needed_k primes).
+#   - Reduces perfect powers and tests primality at most once per distinct cofactor.
+#   - For $needed_k == 2, uses strictly $proven_bound (never conjectured bounds) for
+#     the exact ceiling theorem: composite power-free r < q0^3 (Omega) or < q0*q1*q2 (omega)
+#     cannot have 3 factors, so it resolves to TRUE with zero factoring.
+# Returns 1 (TRUE), 0 (FALSE), or undef (undecided -- keep factoring).
+sub _inspect_cofactor {
+    my ($cofactor_ref, $needed_k_ref, $reanchored_ref, $is_powerfree_comp_ref, $proven_bound, $effective_bound, $with_multiplicity) = @_;
+
+    return ($$needed_k_ref == 0 ? 1 : 0) if Math::GMPz::Rmpz_cmp_ui($$cofactor_ref, 1) == 0;
+    return 0                             if $$needed_k_ref <= 0;
+
+    # Lower-bound pruning (skipped on upfront call where odd-primorial / log_3 already ran)
+    if ($effective_bound > 2 && _exceeds_factor_capacity($$cofactor_ref, $effective_bound, $$needed_k_ref, $with_multiplicity)) {
+        return 0;
+    }
+
+    # Hand off immediately if the cofactor fits in a machine word
+    if (HAS_PRIME_UTIL && Math::GMPz::Rmpz_fits_ulong_p($$cofactor_ref)) {
+        my $val = Math::GMPz::Rmpz_get_ui($$cofactor_ref);
+        my $res =
+          $with_multiplicity
+          ? Math::Prime::Util::is_almost_prime($$needed_k_ref, $val)
+          : Math::Prime::Util::is_omega_prime($$needed_k_ref, $val);
+        return $res ? 1 : 0;
+    }
+
+    # Run power reduction and primality test once per distinct cofactor
+    if (!$$is_powerfree_comp_ref) {
+        my ($reduced_mpz, $was_reduced) = _reduce_perfect_power($$cofactor_ref, $needed_k_ref, $with_multiplicity);
+        return 0 unless defined $reduced_mpz;
+
+        if ($was_reduced) {
+            $$cofactor_ref   = $reduced_mpz;
+            $$reanchored_ref = 1;              # Decoupled from original $n_obj; re-anchor special-factor lookups
+
+            my $r_bits = Math::GMPz::Rmpz_sizeinbase($$cofactor_ref, 2);
+            return 0 if $$needed_k_ref >= $r_bits;
+            return 0 if Math::GMPz::Rmpz_odd_p($$cofactor_ref) && 19 * $$needed_k_ref >= 12 * $r_bits;
+
+            if (HAS_PRIME_UTIL && Math::GMPz::Rmpz_fits_ulong_p($$cofactor_ref)) {
+                my $val = Math::GMPz::Rmpz_get_ui($$cofactor_ref);
+                my $res =
+                  $with_multiplicity
+                  ? Math::Prime::Util::is_almost_prime($$needed_k_ref, $val)
+                  : Math::Prime::Util::is_omega_prime($$needed_k_ref, $val);
+                return $res ? 1 : 0;
             }
 
-            $count     = List::Util::max($count, scalar(@trial_factors));
-            $remainder = _any2mpz($r);
-
-            return ($count == $k ? $TRUE : $FALSE) if Math::GMPz::Rmpz_cmp_ui($remainder, 1) == 0;
-            return $FALSE                          if $count >= $k;
-
-            if ($type eq 'almost') {
-                my $max_possible = Math::GMPz::Rmpz_sizeinbase($remainder, 2) - 1;
-                return $FALSE if ($count + $max_possible < $k);
+            if ($effective_bound > 2) {
+                return 0 if _exceeds_factor_capacity($$cofactor_ref, $effective_bound, $$needed_k_ref, $with_multiplicity);
             }
+            elsif (!$with_multiplicity && Math::GMPz::Rmpz_odd_p($$cofactor_ref)) {
+                state $odd_prim = Math::GMPz::Rmpz_init_nobless();
+                Math::GMPz::Rmpz_tdiv_q_2exp($odd_prim, _cached_pn_primorial($$needed_k_ref + 1), 1);
+                return 0 if Math::GMPz::Rmpz_cmp($$cofactor_ref, $odd_prim) < 0;
+            }
+        }
 
-            # Ensure remaining space is sufficient for needed prime factors
-            if ($type eq 'almost') {
-                Math::GMPz::Rmpz_set_str($t, _next_prime("$trial_limit"), 10);
-                Math::GMPz::Rmpz_pow_ui($t, $t, $k - $count);
+        return ($$needed_k_ref == 1 ? 1 : 0) if _is_prob_prime($$cofactor_ref);
+
+        # Now guaranteed composite AND not a perfect power => Omega(r) >= omega(r) >= 2
+        $$is_powerfree_comp_ref = 1;
+        return 0 if $$needed_k_ref == 1;
+    }
+
+    # Exact m = 2 ceiling theorem using strictly the deterministic $proven_bound.
+    # When HAS_PRIME_UTIL is active, cofactors < 2^32 (32-bit) or < 2^64 (64-bit) already exited above,
+    # so skip computing next primes until proven_bound^3 can exceed the machine-word threshold.
+    if ($$needed_k_ref == 2 && (!HAS_PRIME_UTIL || $proven_bound >= (INTSIZE == 32 ? 10_000 : 10_000_000))) {
+        state $ceiling = Math::GMPz::Rmpz_init_nobless();
+        state $q_tmp   = Math::GMPz::Rmpz_init_nobless();
+
+        my $q0_str = _next_prime("$proven_bound");
+        Math::GMPz::Rmpz_set_str($ceiling, $q0_str, 10);
+
+        my $r_bits  = Math::GMPz::Rmpz_sizeinbase($$cofactor_ref, 2);
+        my $q0_bits = Math::GMPz::Rmpz_sizeinbase($ceiling,       2);
+
+        if ($with_multiplicity) {
+            return 1 if $r_bits <= 3 * ($q0_bits - 1);
+            if ($r_bits <= 3 * $q0_bits) {
+                Math::GMPz::Rmpz_pow_ui($ceiling, $ceiling, 3);
+                return 1 if Math::GMPz::Rmpz_cmp($$cofactor_ref, $ceiling) < 0;
+            }
+        }
+        else {
+            my $q1_str = _next_prime($q0_str);
+            my $q2_str = _next_prime($q1_str);
+            Math::GMPz::Rmpz_set_str($q_tmp, $q1_str, 10);
+            my $q1_bits = Math::GMPz::Rmpz_sizeinbase($q_tmp, 2);
+            Math::GMPz::Rmpz_mul($ceiling, $ceiling, $q_tmp);
+            Math::GMPz::Rmpz_set_str($q_tmp, $q2_str, 10);
+            my $q2_bits = Math::GMPz::Rmpz_sizeinbase($q_tmp, 2);
+
+            my $sum_bits = $q0_bits + $q1_bits + $q2_bits;
+            return 1 if $r_bits <= $sum_bits - 3;
+            if ($r_bits <= $sum_bits) {
+                Math::GMPz::Rmpz_mul($ceiling, $ceiling, $q_tmp);
+                return 1 if Math::GMPz::Rmpz_cmp($$cofactor_ref, $ceiling) < 0;
+            }
+        }
+    }
+
+    return undef;
+}
+
+# Combines Sidef's special_factors with already-known factors via gcd_factors,
+# partitions primes / prime powers / composites, and returns either:
+#   { verdict => 0|1 }
+#   { continue => 1, needed_k => ..., remainder => ..., known_factors => \@known }
+sub _check_special_factors {
+    my ($source_obj, $target_k, $effective_bound, $known_factors_ref, $exp, $with_multiplicity) = @_;
+
+    my @special_factors = @{$source_obj->special_factors(_set_int($exp - 6))};
+    my @gcd_factors     = @{$source_obj->gcd_factors(_array([@special_factors, map { _set_int($_) } @$known_factors_ref]))};
+
+    return {verdict => 0} if $with_multiplicity && @gcd_factors > $target_k;
+
+    my (@new_known, @divisors, @composites, @dup_composites);
+    my (%seen_primes, %seen_composites);
+    my $found   = 0;
+    my $comp_lb = 0;
+
+    state $mpz_root = Math::GMPz::Rmpz_init_nobless();
+
+    # Assumes distinct entries returned by gcd_factors are pairwise coprime;
+    # identical duplicate composites in omega mode are held in @dup_composites.
+    foreach my $f (@gcd_factors) {
+        my $f_val = $$f;
+
+        if (_is_prob_prime($f_val)) {
+            push @divisors, $f;
+            $found += _record_factors([$f_val], \@new_known, \%seen_primes, $with_multiplicity, $with_multiplicity);
+        }
+        else {
+            my $f_mpz  = _any2mpz($f_val);
+            my $f_bits = Math::GMPz::Rmpz_sizeinbase($f_mpz, 2);
+
+            if ($f_bits <= MEDIUM_NUMBER_MAX_BITS) {
+                my @pf = _factor($f_val);
+                push @divisors, $f;
+                $found += _record_factors(\@pf, \@new_known, \%seen_primes, $with_multiplicity, $with_multiplicity);
+            }
+            elsif (my $e = _prime_power_factor($f_mpz)) {
+                return {verdict => 0} if $with_multiplicity && $found + $e + $comp_lb > $target_k;
+
+                Math::GMPz::Rmpz_root($mpz_root, $f_mpz, $e);
+                my $p_str = Math::GMPz::Rmpz_get_str($mpz_root, 10);
+                push @divisors, $f;
+
+                my @expanded = $with_multiplicity ? (($p_str) x $e) : ($p_str);
+                $found += _record_factors(\@expanded, \@new_known, \%seen_primes, $with_multiplicity, $with_multiplicity);
+            }
+            elsif ($with_multiplicity) {
+
+                # A composite perfect square has a composite root, so Omega(f) >= 4
+                my $lb = Math::GMPz::Rmpz_perfect_square_p($f_mpz) ? 4 : 2;
+                push @composites, [$f, $f_bits, $lb];
+                $comp_lb += $lb;
             }
             else {
-                my @primes = (_next_prime("$trial_limit"));
-                for my $i (1 .. $k - $count - 1) {
-                    push @primes, _next_prime($primes[-1]);
+                my $f_str = Math::GMPz::Rmpz_get_str($f_mpz, 10);
+                if ($seen_composites{$f_str}++) {
+                    push @dup_composites, $f;
                 }
-                Math::GMPz::Rmpz_set_str($t, Math::Prime::Util::GMP::vecprod(@primes), 10);
+                else {
+                    push @composites, [$f, $f_bits, 2];
+                    $comp_lb += 2;
+                }
             }
-            return $FALSE if Math::GMPz::Rmpz_cmp($remainder, $t) < 0;
+        }
 
-            my $special_e = _prime_power_factor($remainder);
-            $special_e = 1 if ($special_e and $type eq 'omega');
-            return ($count + $special_e == $k ? $TRUE : $FALSE) if $special_e;
-            return $FALSE                                       if ($count + ($special_e || 2)) > $k;
+        return {verdict => 0} if $found + $comp_lb > $target_k;
+    }
 
-            # Size thresholds helper replaces the ladder of checks
-            my $r_size = Math::GMPz::Rmpz_sizeinbase($remainder, 2);
-            last if _should_break_trial_division($j, $r_size);
+    my $remainder =
+      @divisors
+      ? _any2mpz(${$source_obj->idiv(Sidef::Types::Number::Number::prod(@divisors))})
+      : _any2mpz($$source_obj);
 
-            # Try to find special factors for larger numbers
-            if ($j >= 6) {
+    my $needed_k = $target_k - $found;
+    return {verdict => ($needed_k == 0 ? 1 : 0)} if Math::GMPz::Rmpz_cmp_ui($remainder, 1) == 0;
+    return {verdict => 0}                        if $needed_k <= 0;
+    return {verdict => 0}                        if _exceeds_factor_capacity($remainder, $effective_bound, $needed_k, $with_multiplicity);
 
-                # Safely pass the original $n_obj
-                my $special_result = _process_special_factors($n_obj, $k, $count, $trial_limit, \@trial_factors, $j, $type);
+    # Sort ascending by bit length so smallest composites run first and [-1] is the largest
+    @composites = sort { $a->[1] <=> $b->[1] } @composites;
 
-                # Clean parsing based on the hash structure
-                if (exists $special_result->{result}) {
-                    return ($special_result->{result} ? $TRUE : $FALSE);
+    if ($exp <= 8 && @composites) {
+        my $largest_mpz = _any2mpz(${$composites[-1][0]});
+        if (Math::GMPz::Rmpz_sizeinbase($largest_mpz, 10) > FACTORDB_MIN) {
+            return {
+                    continue      => 1,
+                    needed_k      => $needed_k,
+                    remainder     => $remainder,
+                    known_factors => $with_multiplicity ? \@new_known : [keys %seen_primes],
+                   };
+        }
+    }
+
+    # Factor remaining composites smallest-first, stripping square roots before factoring
+    foreach my $entry (@composites) {
+        my ($f, undef, $lb) = @$entry;
+        $comp_lb -= $lb;
+
+        my $sq_base = Math::GMPz::Rmpz_init_set(_any2mpz($$f));    # Blessed copy: auto-freed by DESTROY()
+        my $mult    = 1;
+        while (Math::GMPz::Rmpz_perfect_square_p($sq_base)) {
+            Math::GMPz::Rmpz_sqrt($sq_base, $sq_base);
+            $mult <<= 1;
+        }
+
+        my @pf = _factor($sq_base);
+        if ($with_multiplicity) {
+            $found += $mult * scalar(@pf);
+        }
+        else {
+            $seen_primes{"$_"} = 1 foreach @pf;
+            $found = scalar(keys %seen_primes);
+        }
+        push @divisors, $f;
+
+        return {verdict => 0} if $found + $comp_lb > $target_k;
+    }
+
+    # Guard against partial gcd_factors leaving an unfactored cofactor in $remainder
+    if (@composites) {
+        push @divisors, @dup_composites;
+        my $prod = Sidef::Types::Number::Number::prod(@divisors);
+        $remainder = _any2mpz(${$source_obj->idiv($prod)});
+    }
+
+    if (Math::GMPz::Rmpz_cmp_ui($remainder, 1) != 0) {
+        return {verdict => 0} if $found >= $target_k;
+        if ($with_multiplicity) {
+            $found += scalar(_factor($remainder));
+        }
+        else {
+            $seen_primes{"$_->[0]"} = 1 foreach _factor_exp($remainder);
+            $found = scalar(keys %seen_primes);
+        }
+    }
+
+    return {verdict => ($found == $target_k ? 1 : 0)};
+}
+
+# Core predicate testing whether Omega($n_obj) == $k ($with_multiplicity = 1)
+# or omega($n_obj) == $k ($with_multiplicity = 0).
+sub _has_prime_factor_count {
+    my ($n_obj, $k, $with_multiplicity) = @_;
+
+    my $needed_k =
+      defined($k)
+      ? do { ref($k) eq __PACKAGE__ or _valid(\$k); _any2ui($$k) // return $FALSE }
+      : 2;
+    my $initial_k = $needed_k;
+
+    # Trivial / native-integer fast paths (avoid calling is_semiprime on bigints to prevent recursion)
+    return $n_obj->is_one                                                 if $needed_k == 0;
+    return $with_multiplicity ? $n_obj->is_prime : $n_obj->is_prime_power if $needed_k == 1;
+    return $n_obj->is_semiprime                                           if $needed_k == 2 && $with_multiplicity && !ref($$n_obj);
+
+    # Work on a fresh GMPz copy so $n_obj is never mutated
+    my $cofactor = _sanitize_mpz($$n_obj) // return $FALSE;
+    return $FALSE if Math::GMPz::Rmpz_sgn($cofactor) <= 0;
+
+    my (@known_factors, %seen_known);
+    my $reanchored = 0;
+
+    # Strip all factors of 2 in O(1); handles powers of 2 immediately and guarantees odd $cofactor
+    my $v2 = Math::GMPz::Rmpz_scan1($cofactor, 0);
+    if ($v2 > 0) {
+        my $odd_part = Math::GMPz::Rmpz_init();    # Blessed: auto-freed by DESTROY()
+        Math::GMPz::Rmpz_tdiv_q_2exp($odd_part, $cofactor, $v2);
+        $cofactor = $odd_part;
+
+        $needed_k -= $with_multiplicity ? $v2 : 1;
+        return ($needed_k == 0 ? $TRUE : $FALSE) if Math::GMPz::Rmpz_cmp_ui($cofactor, 1) == 0;
+        return $FALSE                            if $needed_k <= 0;
+
+        if (!$with_multiplicity) {
+            push @known_factors, '2';
+            $seen_known{'2'} = 1;
+        }
+        elsif ($v2 <= 64) {
+            push @known_factors, ('2') x $v2;
+        }
+        else {
+            # Avoid materializing huge arrays of '2's; lazily re-anchor special_factors instead
+            $reanchored = 1;
+        }
+    }
+
+    my $bit_len = Math::GMPz::Rmpz_sizeinbase($cofactor, 2);
+
+    # Odd cofactor satisfies r >= 3^m; since 3^12 > 2^19, reject if 19*m >= 12*bitlen
+    return $FALSE if $needed_k >= $bit_len || 19 * $needed_k >= 12 * $bit_len;
+
+    # Fast C path for machine-word cofactors (also covers huge 2^v * s where s < 2^64)
+    if (HAS_PRIME_UTIL && Math::GMPz::Rmpz_fits_ulong_p($cofactor)) {
+        my $val = Math::GMPz::Rmpz_get_ui($cofactor);
+        my $res =
+          $with_multiplicity
+          ? Math::Prime::Util::is_almost_prime($needed_k, $val)
+          : Math::Prime::Util::is_omega_prime($needed_k, $val);
+        return $res ? $TRUE : $FALSE;
+    }
+
+    # Exact odd-primorial lower bound for omega: r >= p_(m+1)# / 2 = 3 * 5 * ... * p_(m+1)
+    if (!$with_multiplicity) {
+        state $odd_primorial = Math::GMPz::Rmpz_init_nobless();
+        Math::GMPz::Rmpz_tdiv_q_2exp($odd_primorial, _cached_pn_primorial($needed_k + 1), 1);
+        return $FALSE if Math::GMPz::Rmpz_cmp($cofactor, $odd_primorial) < 0;
+    }
+
+    # Initial power reduction, primality check, and m == 2 ceiling check (odd primes >= 3)
+    my $is_powerfree_comp = 0;
+    my $verdict           = _inspect_cofactor(\$cofactor, \$needed_k, \$reanchored, \$is_powerfree_comp, 2, 2, $with_multiplicity);
+    return ($verdict ? $TRUE : $FALSE) if defined $verdict;
+
+    my $min_bits = (INTSIZE == 32) ? 32 : 40;
+
+    if (Math::GMPz::Rmpz_sizeinbase($cofactor, 2) >= $min_bits) {
+        my $max_exp      = (INTSIZE == 32) ? 8 : 9;
+        my $max_conj_exp = (INTSIZE == 32) ? 5 : 7;
+
+        foreach my $exp (2 .. $max_exp) {
+            my $proven_bound    = 10**$exp;         # <= 10^9, exact native integer
+            my $effective_bound = $proven_bound;    # May be raised heuristically by rho / ECM
+
+            my ($rem, @trial_factors) = _primorial_trial_factor($cofactor, $proven_bound);
+            if (@trial_factors) {
+                $needed_k -= _record_factors(\@trial_factors, \@known_factors, \%seen_known, $with_multiplicity, !$reanchored);
+                $cofactor          = _any2mpz($rem);
+                $is_powerfree_comp = 0;
+            }
+
+            $verdict = _inspect_cofactor(\$cofactor, \$needed_k, \$reanchored, \$is_powerfree_comp, $proven_bound, $effective_bound, $with_multiplicity);
+            return ($verdict ? $TRUE : $FALSE) if defined $verdict;
+
+            # Conjectured factoring phase (Pollard's rho for exp <= 2; bounded ECM for exp >= 3)
+            # Note: $needed_k >= 2 is guaranteed here by _inspect_cofactor above.
+            if ($exp <= $max_conj_exp && $USE_CONJECTURES) {
+                my $digits = Math::GMPz::Rmpz_sizeinbase($cofactor, 10);
+
+                if ($digits >= SPECIAL_FACTORS_MIN && $digits <= 500) {
+                    my ($conj_rem, @conj_factors);
+
+                    if ($exp <= 2) {
+                        ($conj_rem, @conj_factors) = _factor_with_pollard_rho($cofactor, 2 * $proven_bound);
+                        $effective_bound = $proven_bound * $proven_bound;
+                    }
+                    else {
+                        my $r_obj      = _set_int($cofactor);
+                        my $root_bound = $r_obj->iroot(_set_int($needed_k))->inc;
+
+                        $effective_bound =
+                          (CORE::length("$root_bound") <= 20)
+                          ? $root_bound
+                          : _set_int($proven_bound)->sqr;
+
+                        say STDERR "ECM trial limit: $effective_bound" if $VERBOSE;
+
+                        my $found_obj = $r_obj->factor_upto($effective_bound);
+                        $conj_rem     = ${$found_obj->pop};
+                        @conj_factors = map { "$$_" } @$found_obj;
+
+                        # Guard: skip re-stripping when factor_upto already resolved the cofactor to 1.
+                        # (Can be removed entirely if factor_upto guarantees full prime multiplicities.)
+                        if (@conj_factors) {
+                            my $conj_rem_mpz = _any2mpz($conj_rem);
+                            if (Math::GMPz::Rmpz_cmp_ui($conj_rem_mpz, 1) != 0) {
+                                my ($stripped, @extra) = _strip_prime_powers($conj_rem_mpz, \@conj_factors, 0);
+                                if (@extra) {
+                                    $conj_rem_mpz = $stripped;
+                                    push @conj_factors, @extra;
+                                }
+                            }
+                            $conj_rem = $conj_rem_mpz;
+                        }
+                    }
+
+                    if (@conj_factors) {
+                        $needed_k -= _record_factors(\@conj_factors, \@known_factors, \%seen_known, $with_multiplicity, !$reanchored);
+                        $cofactor          = _any2mpz($conj_rem);
+                        $is_powerfree_comp = 0;
+                    }
+
+                    # Re-check with raised $effective_bound (still uses $proven_bound for early TRUE)
+                    $verdict =
+                      _inspect_cofactor(\$cofactor, \$needed_k, \$reanchored, \$is_powerfree_comp, $proven_bound, "$effective_bound", $with_multiplicity);
+                    return ($verdict ? $TRUE : $FALSE) if defined $verdict;
                 }
+            }
 
-                if (exists $special_result->{continue}) {
-                    $count     = $special_result->{count};
-                    $remainder = $special_result->{remainder};
+            my $r_bits = Math::GMPz::Rmpz_sizeinbase($cofactor, 2);
+            last if _exceeds_trial_division_cutoff($exp, $r_bits);
+
+            if ($exp >= 6) {
+                my $spec_obj   = $reanchored ? _set_int($cofactor) : $n_obj;
+                my $spec_k     = $reanchored ? $needed_k           : $initial_k;
+                my $spec_known = $reanchored ? []                  : \@known_factors;
+
+                my $res = _check_special_factors($spec_obj, $spec_k, $effective_bound, $spec_known, $exp, $with_multiplicity);
+
+                return ($res->{verdict} ? $TRUE : $FALSE) if exists $res->{verdict};
+
+                if ($res->{continue}) {
+                    $needed_k          = $res->{needed_k};
+                    $cofactor          = $res->{remainder};
+                    $is_powerfree_comp = 0;
+
+                    if (!$reanchored) {
+                        @known_factors = @{$res->{known_factors}};
+                        %seen_known    = map { $_ => 1 } @known_factors if !$with_multiplicity;
+                    }
                     next;
                 }
             }
         }
     }
 
-    return $FALSE if $count > $k;
+    return $FALSE if $needed_k <= 0;
 
-    my @factors = ($type eq 'omega') ? _factor_exp($remainder) : _factor($remainder);
-    $count += scalar(@factors);
+    if ($with_multiplicity) {
+        return (scalar(_factor($cofactor)) == $needed_k) ? $TRUE : $FALSE;
+    }
 
-    ($count == $k) ? $TRUE : $FALSE;
+    my $new_distinct = grep { !$seen_known{"$_->[0]"} } _factor_exp($cofactor);
+    return ($new_distinct == $needed_k) ? $TRUE : $FALSE;
 }
 
 sub is_almost_prime {
     my ($n_obj, $k) = @_;
-    _is_k_prime($n_obj, $k, 'almost');
+    return _has_prime_factor_count($n_obj, $k, 1);
 }
 
 sub is_omega_prime {
     my ($n_obj, $k) = @_;
-    _is_k_prime($n_obj, $k, 'omega');
+    return _has_prime_factor_count($n_obj, $k, 0);
 }
 
 sub is_squarefree_almost_prime {
