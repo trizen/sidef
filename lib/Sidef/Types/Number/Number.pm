@@ -44509,7 +44509,7 @@ sub _is_korselt_number {
             if (Math::GMPz::Rmpz_divisible_ui_p($remainder, $p)) {
                 if (!$copied) {
                     $copied    = 1;
-                    $remainder = Math::GMPz::Rmpz_init_nobless();
+                    $remainder = Math::GMPz::Rmpz_init();
                     Math::GMPz::Rmpz_set($remainder, $n);
                 }
                 Math::GMPz::Rmpz_divexact_ui($remainder, $remainder, $p);
@@ -44577,13 +44577,13 @@ sub _is_imprimitive_ui {
     # so integer division avoids NV precision loss and overflow.
     my $lcm_a = 1;
     foreach my $x (@pm1) {
-        my $a = do { use integer; $x / $g };
+        my $a = Math::Prime::Util::GMP::divint($x, $g);
         return 0 if $a >= $g;
         my $d =
           HAS_PRIME_UTIL
           ? Math::Prime::Util::gcd($lcm_a, $a)
           : Math::Prime::Util::GMP::gcd($lcm_a, $a);
-        $lcm_a = do { use integer; ($lcm_a / $d) * $a };
+        $lcm_a = Math::Prime::Util::GMP::divint($lcm_a, $d) * $a;
         return 0 if $lcm_a >= $g;
     }
 
