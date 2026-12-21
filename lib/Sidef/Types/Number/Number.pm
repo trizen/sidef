@@ -44552,7 +44552,9 @@ sub _is_korselt_number {
 sub _is_imprimitive_ui {
     my ($n) = @_;
 
-    # Imprimitive => g > L >= 6 => g >= 8 (even) => every p >= 11 => gcd(n, 210) == 1
+    # For a Carmichael number n = p_1 * ... * p_k (squarefree, k >= 3 distinct odd primes),
+    # let g = gcd(p_i - 1) and write p_i - 1 = g * a_i. Let L = lcm(a_1, ..., a_k).
+    # By definition (Granville & Pomerance, 2001), n is imprimitive iff g > L.
     return 0 if $n < 294409 || !($n & 1) || !($n % 3) || !($n % 5) || !($n % 7);
 
     my $is_carm =
@@ -44561,6 +44563,7 @@ sub _is_imprimitive_ui {
       : Math::Prime::Util::GMP::is_carmichael($n);
     return 0 unless $is_carm;
 
+    # Carmichael numbers are squarefree, so factor($n) yields distinct primes p_i.
     my @pm1 = map { $_ - 1 } (
                               HAS_PRIME_UTIL
                               ? Math::Prime::Util::factor($n)
@@ -44571,23 +44574,16 @@ sub _is_imprimitive_ui {
       HAS_PRIME_UTIL
       ? Math::Prime::Util::gcd(@pm1)
       : Math::Prime::Util::GMP::gcd(@pm1);
+
+    # Early exit using g >= 8 (skips lcm for primitive Carmichael numbers with g in {2, 4, 6}).
     return 0 if $g < 8;
 
-    # For n < 2^64 and p_i >= 11, p_i - 1 < 2^57 < 2^63 and g^2 < 2^44 < 2^63,
-    # so integer division avoids NV precision loss and overflow.
-    my $lcm_a = 1;
-    foreach my $x (@pm1) {
-        my $a = Math::Prime::Util::GMP::divint($x, $g);
-        return 0 if $a >= $g;
-        my $d =
-          HAS_PRIME_UTIL
-          ? Math::Prime::Util::gcd($lcm_a, $a)
-          : Math::Prime::Util::GMP::gcd($lcm_a, $a);
-        $lcm_a = Math::Prime::Util::GMP::divint($lcm_a, $d) * $a;
-        return 0 if $lcm_a >= $g;
-    }
+    my $lambda =
+      HAS_PRIME_UTIL
+      ? Math::Prime::Util::lcm(@pm1)
+      : Math::Prime::Util::GMP::lcm(@pm1);
 
-    return 1;
+    return $lambda < $g * $g ? 1 : 0;
 }
 
 sub _is_lucas_carmichael_ui {
@@ -44680,35 +44676,46 @@ sub is_imprimitive_carmichael {    # OEIS: A328935
         return _is_imprimitive_ui(Math::GMPz::Rmpz_get_ui($n)) ? $TRUE : $FALSE;
     }
 
+    # For a Carmichael number n = p_1 * ... * p_k (squarefree, k >= 3 distinct odd primes),
+    # let g = gcd(p_i - 1), a_i = (p_i - 1) / g, and L = lcm(a_1, ..., a_k).
+    # By Granville & Pomerance (2002), n is imprimitive iff g is not a least positive
+    # residue mod L, i.e., iff g > L.
     state $tmp = Math::GMPz::Rmpz_init_nobless();
     Math::GMPz::Rmpz_gcd_ui($tmp, $n, 210) == 1 or return $FALSE;
 
     my @primes;
     _is_korselt_number($n, 294409, -1, 0, \@primes) or return $FALSE;
 
-    state $g     = Math::GMPz::Rmpz_init_nobless();
-    state $a     = Math::GMPz::Rmpz_init_nobless();
-    state $lcm_a = Math::GMPz::Rmpz_init_nobless();
+    state $g      = Math::GMPz::Rmpz_init_nobless();
+    state $lambda = Math::GMPz::Rmpz_init_nobless();
+    state $g2     = Math::GMPz::Rmpz_init_nobless();
+    state $pm1    = Math::GMPz::Rmpz_init_nobless();
 
-    my @pm1 = map {
-        my $z = Math::GMPz::Rmpz_init_nobless();
-        Math::GMPz::Rmpz_sub_ui($z, _any2mpz($_), 1);
-        $z;
-    } @primes;
+    # Seed running g_1 and lambda_1 with p_1 - 1. Copying out immediately avoids
+    # aliasing issues if _any2mpz() reuses a static buffer internally.
+    Math::GMPz::Rmpz_sub_ui($g, _any2mpz($primes[0]), 1);
+    Math::GMPz::Rmpz_set($lambda, $g);
 
-    Math::GMPz::Rmpz_set($g, $pm1[0]);
-    for my $i (1 .. $#pm1) {
-        Math::GMPz::Rmpz_gcd($g, $g, $pm1[$i]);
+    # Direct single-pass test of the equivalent inequality lambda(n) < g^2:
+    #   Since n is squarefree, lambda(n) = lcm(p_i - 1) = lcm(g * a_i) = g * L,
+    #   so g > L <=> g * L < g^2 <=> lambda(n) < g^2 (no exact division needed).
+    #
+    # Monotone early-exit invariant (valid for any ordering of @primes):
+    #   - g_i = gcd(p_1 - 1, ..., p_{i+1} - 1) is positive & non-increasing => g_i^2 >= g^2.
+    #   - lambda_i = lcm(p_1 - 1, ..., p_{i+1} - 1) is positive & non-decreasing => lambda_i <= lambda(n).
+    #   - Each p_{i+1} - 1 divides lambda_i => p_{i+1} - 1 <= lambda_i <= lambda(n).
+    #   Thus p_{i+1} - 1 >= g_i^2 or lambda_i >= g_i^2 already forces lambda(n) >= g^2.
+    for my $i (1 .. $#primes) {
+        Math::GMPz::Rmpz_sub_ui($pm1, _any2mpz($primes[$i]), 1);
+
+        Math::GMPz::Rmpz_gcd($g, $g, $pm1);
         return $FALSE if Math::GMPz::Rmpz_cmp_ui($g, 8) < 0;
-    }
 
-    # g^2 > lambda(n) <=> g > L = lcm((p_i - 1) / g)
-    Math::GMPz::Rmpz_set_ui($lcm_a, 1);
-    foreach my $z (@pm1) {
-        Math::GMPz::Rmpz_divexact($a, $z, $g);
-        return $FALSE if Math::GMPz::Rmpz_cmp($a, $g) >= 0;
-        Math::GMPz::Rmpz_lcm($lcm_a, $lcm_a, $a);
-        return $FALSE if Math::GMPz::Rmpz_cmp($lcm_a, $g) >= 0;
+        Math::GMPz::Rmpz_mul($g2, $g, $g);
+        return $FALSE if Math::GMPz::Rmpz_cmp($pm1, $g2) >= 0;
+
+        Math::GMPz::Rmpz_lcm($lambda, $lambda, $pm1);
+        return $FALSE if Math::GMPz::Rmpz_cmp($lambda, $g2) >= 0;
     }
 
     return $TRUE;
