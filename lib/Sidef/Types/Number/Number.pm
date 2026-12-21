@@ -30345,158 +30345,398 @@ sub prime_signature {
     _array(\@exp);
 }
 
-sub _factor_remainder {
-    my ($r, $size, $ecm_table) = @_;
+use constant {
+              _NATIVE_MAX_BITS     => ((~0 > 0xffffffff) ? 64 : 32),
+              _TRIAL_FAST_BITS     => 13,                              # 2^13 = 8192: delegate directly to trial_factor
+              _TRIAL_PRIMORIAL_MAX => 1 << 16,                         # 65536: max primorial trial-division limit
+              _RHO_MAX_BITS        => 20,                              # Pollard Rho only below 20 bits
+              _BRENT_MAX_BITS      => 35,                              # Brent + Rho below 35 bits; ECM at 35+
+              _RHO_MIN_EFFORT      => 200,                             # Floor matching original max(100, ...) * 2
+              _P1_MIN_B1           => 20_000,                          # Defer Pollard p-1 until ECM B1 reaches 20k
+              _P1_MAX_B1           => 10_000_000,                      # Cap p-1 stage-1 B1 (stage-2 B2 = 10 * B1)
+             };
 
-    if (ref($r) eq 'Math::GMPz') {
-        $r = Math::GMPz::Rmpz_get_str($r, 10);
+# Minimum possible prime factor > $trial_limit (sound lower bound, odd for >= 2)
+sub _next_possible_prime {
+    my ($bound) = @_;
+    return ($bound & 1) ? ($bound + 2) : ($bound + 1);
+}
+
+# Build scaled ECM parameter schedule up to $target_bits using exact integer shifts.
+# Curve counts are scaled 2.0x (target_bits <= 100) or 2.5x (> 100) without floats.
+sub _build_ecm_schedule {
+    my ($ecm_table, $target_bits) = @_;
+    my $scale_x2 = ($target_bits > 100) ? 5 : 4;
+    my @schedule;
+
+    foreach my $entry (@$ecm_table) {
+        my ($tier_bits, $B1, $curves) = @$entry;
+        push @schedule, [$tier_bits, $B1, ($curves * $scale_x2) >> 1];
+        last if $tier_bits >= $target_bits;
     }
 
-    # Check primality
-    if (_is_prob_prime($r)) {
-        return ($r);
+    return @schedule;
+}
+
+# Primality check for a factor > 1 of a cofactor with no prime factors < $min_prime.
+sub _is_cofactor_prime {
+    my ($f_str, $min_prime_sq_str, $min_prime_sq_len) = @_;
+
+    # Any factor in [2, min_prime^2 - 1] cannot be composite, so prove primality in O(1)
+    if ($min_prime_sq_len) {
+        my $len = length($f_str);
+        return 1
+          if $len < $min_prime_sq_len
+          || ($len == $min_prime_sq_len && $f_str lt $min_prime_sq_str);
     }
 
-    # Check perfect power
-    if (my $k = _power_factor($r)) {
-        my $base = Math::Prime::Util::GMP::rootint($r, $k);
-        say STDERR "is_power(r): $base^$k" if $VERBOSE;
-        return ((_factor_remainder($base, $size, $ecm_table)) x $k);
-    }
+    return _is_prob_prime($f_str);
+}
 
-    # Recalculate size for remainder
-    my $max_size = (Math::Prime::Util::GMP::logint($r, 2) >> 1) + 1;
-    if ($size > $max_size) {
-        $size = $max_size;
-    }
+# Run progressive Pollard p-1 (gated to B1 >= 20k, once per 4x jump) and ECM tiers.
+# Keeps the winning tier at the head of @$schedule to catch similarly sized cofactors.
+sub _split_with_ecm {
+    my ($n_str, $schedule, $p1_last_b1_ref) = @_;
 
-    my $limit_isqrt = Math::Prime::Util::GMP::powint(2, (($size >> 1) + 1));
-    $limit_isqrt = 100 if ($limit_isqrt < 100);
+    while (defined(my $tier = shift(@$schedule))) {
+        my (undef, $B1, $curves) = @$tier;
 
-    my @ecm_params;
-
-    # ECM parameter selection
-    foreach my $i (0 .. CORE::int(@$ecm_table / 3 - 1)) {
-
-        my ($B1, $curves) = (@{$ecm_table}[3 * $i + 1, 3 * $i + 2]);
-
-        # Scale curves with difficulty
-        my $scale_factor = ($size > 100) ? 2.5 : 2.0;
-        $curves = CORE::int($curves * $scale_factor);
-
-        push @ecm_params, [$B1, $curves];
-
-        if ($ecm_table->[3 * $i] >= $size) {
-            last;
-        }
-    }
-
-    my @factors;
-
-    while (1) {
-        my @f;
-
-        # Early termination for primes
-        if (_is_prob_prime($r)) {
-            last;
-        }
-
-        if ($r < 0xffffffff) {    # 2^32 - 1
-            @f =
-              HAS_PRIME_UTIL
-              ? Math::Prime::Util::factor($r)
-              : Math::Prime::Util::GMP::factor($r);
-            $r = 1;
-            say STDERR "factor(r): @f" if $VERBOSE;
-        }
-
-        # Method selection based on expected factor size
-        elsif ($size < 20) {
-
-            # Very small: use Pollard Rho
-            my $effort = Math::Prime::Util::GMP::mulint(2, $limit_isqrt);
-            @f = Math::Prime::Util::GMP::prho_factor($r, $effort);
-            $r = pop @f;
-            say STDERR "prho_factor(r, $effort): @f" if (@f && $VERBOSE);
-        }
-        elsif ($size < 35) {
-
-            # Small to medium: try Brent first, then Rho
-            my $effort = Math::Prime::Util::GMP::mulint(2, $limit_isqrt);
-            @f = Math::Prime::Util::GMP::pbrent_factor($r, $effort);
-            $r = pop @f;
-            say STDERR "pbrent_factor(r, $effort): @f" if (@f && $VERBOSE);
-
-            if (!@f) {
-                @f = Math::Prime::Util::GMP::prho_factor($r, $effort);
-                $r = pop @f;
-                say STDERR "prho_factor(r, $effort): @f" if (@f && $VERBOSE);
-            }
-        }
-        else {
-            while (defined(my $ecm_param = shift(@ecm_params))) {
-                my ($B1, $curves) = @$ecm_param;
-                say STDERR "Trying ecm_factor(r, $B1, $curves)" if $VERBOSE;
-                my @tmp_f = Math::Prime::Util::GMP::ecm_factor($r, $B1, $curves);
-
-                if (scalar(@tmp_f) >= 2) {
-                    unshift(@ecm_params, $ecm_param);
-                    @f = @tmp_f;
-                    $r = pop @f;
-                    say STDERR "ecm_factor(r, $B1, $curves): @f" if (@f && $VERBOSE);
-                    last;
+        if ($B1 >= _P1_MIN_B1 && $$p1_last_b1_ref < _P1_MAX_B1) {
+            my $p1_B1 = ($B1 > _P1_MAX_B1) ? _P1_MAX_B1 : $B1;
+            if ($p1_B1 >= ($$p1_last_b1_ref << 2)) {
+                $$p1_last_b1_ref = $p1_B1;
+                my $p1_B2 = $p1_B1 * 10;
+                say STDERR "Trying pminus1_factor(r, $p1_B1, $p1_B2)" if $VERBOSE;
+                my @p1_res = grep { $_ ne '1' } Math::Prime::Util::GMP::pminus1_factor($n_str, $p1_B1, $p1_B2);
+                if (@p1_res >= 2) {
+                    unshift(@$schedule, $tier);
+                    say STDERR "pminus1_factor(r, $p1_B1, $p1_B2): @p1_res" if $VERBOSE;
+                    return @p1_res;
                 }
             }
         }
 
-        if (!@f) {
-            last;
+        say STDERR "Trying ecm_factor(r, $B1, $curves)" if $VERBOSE;
+        my @ecm_res = grep { $_ ne '1' } Math::Prime::Util::GMP::ecm_factor($n_str, $B1, $curves);
+
+        if (@ecm_res >= 2) {
+            unshift(@$schedule, $tier);
+            say STDERR "ecm_factor(r, $B1, $curves): @ecm_res" if $VERBOSE;
+            return @ecm_res;
+        }
+    }
+
+    return;
+}
+
+# Remove all occurrences of newly discovered primes from $r_mpz, appending to @$out_factors.
+# Returns true if $r_mpz was modified.
+sub _strip_prime_factors {
+    my ($r_mpz, $primes, $out_factors) = @_;
+    return 0 unless @$primes;
+
+    # Single-prime fast path: skip deduplication, product, and GCD
+    if (@$primes == 1) {
+        my $p_str = $primes->[0];
+        push @$out_factors, $p_str;
+        my $p_mpz = Math::GMPz::Rmpz_init_set_str($p_str, 10);
+        if (Math::GMPz::Rmpz_divisible_p($r_mpz, $p_mpz)) {
+            my $mult = Math::GMPz::Rmpz_remove($r_mpz, $r_mpz, $p_mpz);
+            push @$out_factors, ($p_str) x $mult;
+            return 1;
+        }
+        return 0;
+    }
+
+    push @$out_factors, @$primes;
+
+    # Deduplicate so product is squarefree, keeping GCD exact for all shared primes
+    my %seen;
+    my @uniq_str = grep { !$seen{$_}++ } @$primes;
+    my @uniq_mpz = map  { Math::GMPz::Rmpz_init_set_str($_, 10) } @uniq_str;
+
+    my $prod_mpz = Math::GMPz::Rmpz_init_set($uniq_mpz[0]);
+    for my $i (1 .. $#uniq_mpz) {
+        Math::GMPz::Rmpz_mul($prod_mpz, $prod_mpz, $uniq_mpz[$i]);
+    }
+
+    my $g_mpz = Math::GMPz::Rmpz_init();
+    Math::GMPz::Rmpz_gcd($g_mpz, $r_mpz, $prod_mpz);
+
+    # Handles both 1 < gcd < r and gcd == r (when r divides the product)
+    return 0 if Math::GMPz::Rmpz_cmp_ui($g_mpz, 1) <= 0;
+
+    for my $i (0 .. $#uniq_str) {
+        my $p_mpz = $uniq_mpz[$i];
+        if (Math::GMPz::Rmpz_divisible_p($g_mpz, $p_mpz)) {
+            my $mult = Math::GMPz::Rmpz_remove($r_mpz, $r_mpz, $p_mpz);
+            push @$out_factors, ($uniq_str[$i]) x $mult;
+            Math::GMPz::Rmpz_divexact($g_mpz, $g_mpz, $p_mpz);
+            last if Math::GMPz::Rmpz_cmp_ui($g_mpz, 1) == 0;
+        }
+    }
+
+    return 1;
+}
+
+# Remove full and partial GCD overlaps of rare unfactored composites from $r_mpz.
+# Returns true if $r_mpz was modified.
+sub _strip_composite_factors {
+    my ($r_mpz, $composites, $out_factors) = @_;
+    return 0 unless @$composites;
+
+    my $modified = 0;
+    my $g_mpz    = Math::GMPz::Rmpz_init();
+    my $q_mpz    = Math::GMPz::Rmpz_init();
+    my @queue    = map { [$_, 1] } @$composites;
+
+    while (defined(my $item = shift(@queue))) {
+        my ($c_str, $mult) = @$item;
+
+        if (Math::GMPz::Rmpz_cmp_ui($r_mpz, 1) <= 0) {
+            push @$out_factors, ($c_str) x $mult;
+            next;
         }
 
-        my @new_factors;
+        my $c_mpz = Math::GMPz::Rmpz_init_set_str($c_str, 10);
+        Math::GMPz::Rmpz_gcd($g_mpz, $r_mpz, $c_mpz);
 
-        foreach my $factor (@f) {
-            if (HAS_PRIME_UTIL ? Math::Prime::Util::is_prime($factor) : Math::Prime::Util::GMP::is_prime($factor)) {
-                push @new_factors, $factor;
+        if (Math::GMPz::Rmpz_cmp_ui($g_mpz, 1) == 0) {
+            push @$out_factors, ($c_str) x $mult;
+        }
+        elsif (Math::GMPz::Rmpz_cmp($g_mpz, $c_mpz) == 0) {
+            my $removed = Math::GMPz::Rmpz_remove($r_mpz, $r_mpz, $c_mpz);
+            push @$out_factors, ($c_str) x ($mult + $removed);
+            $modified = 1;
+        }
+        else {
+            # Exploit the free split c = g * (c / g) and preserve exact multiplicity
+            Math::GMPz::Rmpz_divexact($q_mpz, $c_mpz, $g_mpz);
+            my $removed = Math::GMPz::Rmpz_remove($r_mpz, $r_mpz, $g_mpz);
+            push @queue, [Math::GMPz::Rmpz_get_str($g_mpz, 10), $mult + $removed], [Math::GMPz::Rmpz_get_str($q_mpz, 10), $mult];
+            $modified = 1;
+        }
+    }
+
+    return $modified;
+}
+
+sub _factor_cofactor {
+    my ($n, $target_bits, $ecm_table, $limit_sqrt, $min_prime, $p1_last_b1) = @_;
+    $min_prime  //= 0;
+    $p1_last_b1 //= 0;
+
+    my ($r_mpz, $r_str);
+    if (ref($n) eq 'Math::GMPz') {
+        $r_mpz = Math::GMPz::Rmpz_init_set($n);
+    }
+    else {
+        $r_str = "$n";
+        $r_mpz = Math::GMPz::Rmpz_init_set_str($r_str, 10);
+    }
+
+    # Precompute min_prime^2 and min_prime^3 for O(1) prime and semiprime proofs
+    my $has_min_prime    = ($min_prime > 1);
+    my $use_bpsw         = ($min_prime > 2);
+    my $min_prime_sq_str = '';
+    my $min_prime_sq_len = 0;
+    my ($min_prime_sq_mpz, $min_prime_cube_mpz);
+
+    if ($has_min_prime) {
+        $min_prime_sq_mpz = Math::GMPz::Rmpz_init_set_str("$min_prime", 10);
+        Math::GMPz::Rmpz_mul_ui($min_prime_sq_mpz, $min_prime_sq_mpz, $min_prime);
+        $min_prime_cube_mpz = Math::GMPz::Rmpz_init();
+        Math::GMPz::Rmpz_mul_ui($min_prime_cube_mpz, $min_prime_sq_mpz, $min_prime);
+        $min_prime_sq_str = Math::GMPz::Rmpz_get_str($min_prime_sq_mpz, 10);
+        $min_prime_sq_len = length($min_prime_sq_str);
+    }
+
+    my @factors;
+    my @ecm_schedule;
+    my $ecm_ready         = 0;
+    my $r_changed         = 1;
+    my $r_known_composite = 0;
+    my $at_most_semiprime = 0;
+    my $rho_effort        = _RHO_MIN_EFFORT;
+
+    while (1) {
+        last if Math::GMPz::Rmpz_cmp_ui($r_mpz, 1) <= 0;
+
+        if ($r_changed) {
+            my $bits     = Math::GMPz::Rmpz_sizeinbase($r_mpz, 2);
+            my $max_bits = ($bits + 1) >> 1;                         # exact bitlen(sqrtint(r)) = ceil(bits / 2)
+
+            if ($target_bits > $max_bits) {
+                $target_bits = $max_bits;
+                $limit_sqrt  = undef;                                # sqrt(r) is now tighter than the caller's limit
+                if ($ecm_ready) {
+                    while (@ecm_schedule > 1 && $ecm_schedule[-2][0] >= $target_bits) {
+                        pop @ecm_schedule;
+                    }
+                }
+            }
+
+            # Cofactor has no prime factors < min_prime:
+            #   r < min_prime^2  => proven prime
+            #   r < min_prime^3  => prime, p^2, or p*q (at most 2 prime factors)
+            if ($has_min_prime) {
+                if (Math::GMPz::Rmpz_cmp($r_mpz, $min_prime_sq_mpz) < 0) {
+                    $r_str //= Math::GMPz::Rmpz_get_str($r_mpz, 10);
+                    return (@factors, $r_str);
+                }
+                $at_most_semiprime = (Math::GMPz::Rmpz_cmp($r_mpz, $min_prime_cube_mpz) < 0);
+            }
+
+            # Fast C/XS factorization for small remainders (and all native 64-bit values with MPU)
+            if ($bits <= 32 || ($bits <= 64 && ($target_bits >= $max_bits || (HAS_PRIME_UTIL && _NATIVE_MAX_BITS == 64)))) {
+                $r_str //= Math::GMPz::Rmpz_get_str($r_mpz, 10);
+                my @native_f =
+                  (HAS_PRIME_UTIL && $bits <= _NATIVE_MAX_BITS)
+                  ? Math::Prime::Util::factor($r_str)
+                  : Math::Prime::Util::GMP::factor($r_str);
+                say STDERR "factor(r): @native_f" if $VERBOSE;
+                return (@factors, @native_f);
+            }
+
+            if ($at_most_semiprime) {
+
+                # Only a perfect square is possible when r < min_prime^3, and sqrt(r) < min_prime^2 is prime
+                my $sqrt_mpz = Math::GMPz::Rmpz_init();
+                my $rem_mpz  = Math::GMPz::Rmpz_init();
+                Math::GMPz::Rmpz_sqrtrem($sqrt_mpz, $rem_mpz, $r_mpz);
+                if (Math::GMPz::Rmpz_sgn($rem_mpz) == 0) {
+                    my $p_str = Math::GMPz::Rmpz_get_str($sqrt_mpz, 10);
+                    say STDERR "is_square(r): $p_str^2" if $VERBOSE;
+                    return (@factors, $p_str, $p_str);
+                }
+            }
+            elsif (Math::GMPz::Rmpz_perfect_power_p($r_mpz)) {
+                $r_str //= Math::GMPz::Rmpz_get_str($r_mpz, 10);
+                my $k = _power_factor($r_str);
+                if ($k && $k > 1) {
+                    my $base_mpz = Math::GMPz::Rmpz_init();
+                    Math::GMPz::Rmpz_root($base_mpz, $r_mpz, $k);
+                    my $base_str = Math::GMPz::Rmpz_get_str($base_mpz, 10);
+                    say STDERR "is_power(r): $base_str^$k" if $VERBOSE;
+
+                    if ($has_min_prime && Math::GMPz::Rmpz_cmp($base_mpz, $min_prime_sq_mpz) < 0) {
+                        return (@factors, ($base_str) x $k);
+                    }
+                    return (@factors, (_factor_cofactor($base_mpz, $target_bits, $ecm_table, $limit_sqrt, $min_prime, $p1_last_b1)) x $k);
+                }
+            }
+
+            # Exact Pollard Rho/Brent effort: 4 * min(sqrtint(limit), rootint(r, 4))
+            if ($target_bits < _BRENT_MAX_BITS) {
+                my $effort_sqrt;
+                if (defined($limit_sqrt) && $target_bits < $max_bits) {
+                    $effort_sqrt = $limit_sqrt;
+                }
+                else {
+                    $r_str //= Math::GMPz::Rmpz_get_str($r_mpz, 10);
+                    my $r4 = Math::Prime::Util::GMP::rootint($r_str, 4);
+                    $effort_sqrt = (defined($limit_sqrt) && $limit_sqrt < $r4) ? $limit_sqrt : $r4;
+                }
+                $rho_effort = $effort_sqrt << 2;
+                $rho_effort = _RHO_MIN_EFFORT if $rho_effort < _RHO_MIN_EFFORT;
+            }
+
+            $r_changed = 0;
+        }
+
+        $r_str //= Math::GMPz::Rmpz_get_str($r_mpz, 10);
+
+        # Skip redundant primality test when $r is an unchanged known composite
+        if (!$r_known_composite) {
+            my $is_p = _is_prob_prime($r_str);
+            return (@factors, $r_str) if $is_p;
+        }
+
+        my @split;
+
+        if ($target_bits < _RHO_MAX_BITS) {
+            @split = grep { $_ ne '1' } Math::Prime::Util::GMP::prho_factor($r_str, $rho_effort);
+            say STDERR "prho_factor(r, $rho_effort): @split" if (@split >= 2 && $VERBOSE);
+        }
+        elsif ($target_bits < _BRENT_MAX_BITS) {
+            @split = grep { $_ ne '1' } Math::Prime::Util::GMP::pbrent_factor($r_str, $rho_effort);
+            say STDERR "pbrent_factor(r, $rho_effort): @split" if (@split >= 2 && $VERBOSE);
+
+            if (@split < 2) {
+                @split = grep { $_ ne '1' } Math::Prime::Util::GMP::prho_factor($r_str, $rho_effort);
+                say STDERR "prho_factor(r, $rho_effort): @split" if (@split >= 2 && $VERBOSE);
+            }
+        }
+        else {
+            if (!$ecm_ready) {
+                @ecm_schedule = _build_ecm_schedule($ecm_table, $target_bits);
+                $ecm_ready    = 1;
+            }
+            @split = _split_with_ecm($r_str, \@ecm_schedule, \$p1_last_b1);
+        }
+
+        last if @split < 2;
+
+        # When r < min_prime^3, every non-trivial split consists solely of primes
+        return (@factors, @split) if $at_most_semiprime;
+
+        # Exact ascending numeric sort for canonical positive decimal strings
+        my @sorted = sort { length($a) <=> length($b) || $a cmp $b } @split;
+
+        my (@split_primes, @split_composites);
+        foreach my $f (@sorted) {
+            if (_is_cofactor_prime($f, $min_prime_sq_str, $min_prime_sq_len)) {
+                push @split_primes, $f;
             }
             else {
-                push @new_factors, _factor($factor);
+                push @split_composites, $f;
             }
         }
 
-        push @factors, @new_factors;
+        return (@factors, @split_primes) unless @split_composites;
 
-        # Batch process all factors efficiently
-        if (@new_factors) {
+        # Retain the largest composite as the next $r (skipping recursion and primality test)
+        $r_str = pop @split_composites;
+        Math::GMPz::Rmpz_set_str($r_mpz, $r_str, 10);
+        $r_changed         = 1;
+        $r_known_composite = 1;
 
-            # Build product of all new factors
-            my $product = Math::Prime::Util::GMP::vecprod(@new_factors);
+        my @new_primes = @split_primes;
+        my @new_composites;
 
-            # Use GCD to find common factors efficiently
-            my $g = Math::Prime::Util::GMP::gcd($r, $product);
-
-            if ($g ne '1' and $g ne $r) {
-
-                # Find valuation for each prime in the GCD
-                foreach my $p (@new_factors) {
-                    my $v = Math::Prime::Util::GMP::valuation($r, $p);
-                    if ($v > 0) {
-                        push @factors, ($p) x $v;
-                        $r = Math::Prime::Util::GMP::divint($r, Math::Prime::Util::GMP::powint($p, $v));
+        # Recursively factor smaller composites under the same bound and p-1 watermark
+        foreach my $c (@split_composites) {
+            my @sub = _factor_cofactor($c, $target_bits, $ecm_table, $limit_sqrt, $min_prime, $p1_last_b1);
+            if (@sub == 1 && $sub[0] eq $c) {
+                push @new_composites, $c;
+            }
+            else {
+                foreach my $sf (@sub) {
+                    next if $sf eq '1';
+                    if (_is_cofactor_prime($sf, $min_prime_sq_str, $min_prime_sq_len)) {
+                        push @new_primes, $sf;
+                    }
+                    else {
+                        push @new_composites, $sf;
                     }
                 }
             }
         }
 
-        # Recalculate size for remainder
-        my $max_size = (Math::Prime::Util::GMP::logint($r, 2) >> 1) + 1;
-        if ($size > $max_size) {
-            $size = $max_size;
+        if (_strip_prime_factors($r_mpz, \@new_primes, \@factors)) {
+            $r_str             = undef;
+            $r_known_composite = 0;
+        }
+
+        if (_strip_composite_factors($r_mpz, \@new_composites, \@factors)) {
+            $r_str             = undef;
+            $r_known_composite = 0;
         }
     }
 
-    if ($r ne '1') {
-        push @factors, $r;
+    if (Math::GMPz::Rmpz_cmp_ui($r_mpz, 1) > 0) {
+        $r_str //= Math::GMPz::Rmpz_get_str($r_mpz, 10);
+        push @factors, $r_str;
     }
 
     return @factors;
@@ -30507,93 +30747,109 @@ sub factor_upto {
 
     # Reference:
     #   https://members.loria.fr/PZimmermann/records/ecm/params.html
-    state $ecm_table = [
-        qw(
-          30      1358        2
-          35      1270        5
-          40      1629        10
-          45      4537        10
-          50      12322       9
-          55      12820       18
-          60      21905       21
-          65      24433       41
-          70      32918       66
-          75      64703       71
-          80      76620       119
-          85      155247      123
-          90      183849      219
-          95      245335      321
-          100     445657      339
-          105     643986      468
-          110     1305195     439
-          115     1305195     818
-          120     3071166     649
-          125     3784867     949
-          130     4572523     1507
-          135     7982718     1497
-          140     9267681     2399
-          145     22025673    1826
-          150     22025673    3159
-          155     26345943    4532
-          160     35158748    6076
-          165     46919468    8177
-          170     47862548    14038
-          175     153319098   7166
-          180     153319098   12017
-          185     188949210   16238
-          190     410593604   13174
-          195     496041799   17798
-          200     491130495   29584
-          205     1067244762  23626
-          210     1056677983  38609
-          215     1328416470  49784
-          220     1315263832  81950
-          225     2858117139  63461
-          )
-    ];
+    # Format: [target_factor_bits, B1, curves]
+    state $ecm_table = [[30,  1358,       2],
+                        [35,  1270,       5],
+                        [40,  1629,       10],
+                        [45,  4537,       10],
+                        [50,  12322,      9],
+                        [55,  12820,      18],
+                        [60,  21905,      21],
+                        [65,  24433,      41],
+                        [70,  32918,      66],
+                        [75,  64703,      71],
+                        [80,  76620,      119],
+                        [85,  155247,     123],
+                        [90,  183849,     219],
+                        [95,  245335,     321],
+                        [100, 445657,     339],
+                        [105, 643986,     468],
+                        [110, 1305195,    439],
+                        [115, 1305195,    818],
+                        [120, 3071166,    649],
+                        [125, 3784867,    949],
+                        [130, 4572523,    1507],
+                        [135, 7982718,    1497],
+                        [140, 9267681,    2399],
+                        [145, 22025673,   1826],
+                        [150, 22025673,   3159],
+                        [155, 26345943,   4532],
+                        [160, 35158748,   6076],
+                        [165, 46919468,   8177],
+                        [170, 47862548,   14038],
+                        [175, 153319098,  7166],
+                        [180, 153319098,  12017],
+                        [185, 188949210,  16238],
+                        [190, 410593604,  13174],
+                        [195, 496041799,  17798],
+                        [200, 491130495,  29584],
+                        [205, 1067244762, 23626],
+                        [210, 1056677983, 38609],
+                        [215, 1328416470, 49784],
+                        [220, 1315263832, 81950],
+                        [225, 2858117139, 63461],
+                       ];
 
     my $r = _any2mpz($$n) // return _array();
+    return _array() if Math::GMPz::Rmpz_sgn($r) <= 0;
+    return _array() if Math::GMPz::Rmpz_cmp_ui($r, 1) == 0;
 
-    Math::GMPz::Rmpz_sgn($r) > 0
-      or return _array();
+    my $max_bits    = (Math::GMPz::Rmpz_sizeinbase($r, 2) + 1) >> 1;    # ceil(bitlen(r) / 2)
+    my $target_bits = $max_bits;
+    my $limit_str;
 
     if (defined($limit)) {
-        $limit = _big2pistr($$limit) // return _array([$n]);
-    }
-    else {
-        $limit = Math::Prime::Util::GMP::sqrtint($r);
-    }
+        $limit_str = _big2pistr($$limit) // return _array([$n]);
+        return _array([$n])                  if $limit_str eq '0' || $limit_str eq '1';
+        return $n->trial_factor(_set_int(2)) if $limit_str eq '2';
 
-    my $size     = Math::Prime::Util::GMP::logint($limit, 2) + 1;
-    my $max_size = (Math::GMPz::Rmpz_sizeinbase($r, 2) >> 1) + 1;    # ilog_2(sqrt(r))
+        # For limit >= 3, no prime equals 2^k, so bitlen(limit - 1) is the exact max prime bit-length
+        my $limit_m1 = Math::GMPz::Rmpz_init_set_str($limit_str, 10);
+        Math::GMPz::Rmpz_sub_ui($limit_m1, $limit_m1, 1);
+        my $limit_bits = Math::GMPz::Rmpz_sizeinbase($limit_m1, 2);
 
-    if ($size > $max_size) {
-        $size = $max_size;
-    }
-
-    my @factors;
-
-    # Trial division first for small factors
-    if ($size > 13) {
-        my $trial_limit = ($size > 16) ? (1 << 16) : (1 << $size);
-
-        ($r, @factors) = _primorial_trial_factor($r, $trial_limit);
-
-        if (@factors > 0) {
-
-            # If fully factored, return result
-            if (Math::GMPz::Rmpz_cmp_ui($r, 1) == 0) {
-                return _array([map { bless \$_ } @factors]);
-            }
+        if ($limit_bits <= $max_bits) {
+            $target_bits = $limit_bits;
+        }
+        else {
+            # limit - 1 >= 2^max_bits > sqrtint(r), so the user limit cannot bind
+            $limit_str = undef;
         }
     }
-    else {
-        return $n->trial_factor(_set_int(1 << $size));
+
+    if ($target_bits <= _TRIAL_FAST_BITS) {
+        my $exact_limit = defined($limit_str) ? $limit_str : (1 << $target_bits);
+        return $n->trial_factor(_set_int($exact_limit));
     }
 
-    # Factor the remainder
-    push @factors, _factor_remainder($r, $size, $ecm_table);
-    _array([map { _set_int($_) } @factors])->isort;
+    my $limit_covered = (defined($limit_str) && $target_bits <= 16);
+    my $trial_limit   = $limit_covered ? ($limit_str + 0) : _TRIAL_PRIMORIAL_MAX;
+    my @trial_factors;
+
+    ($r, @trial_factors) = _primorial_trial_factor($r, $trial_limit);
+
+    if (Math::GMPz::Rmpz_cmp_ui($r, 1) == 0) {
+        return _array([map { bless \$_ } @trial_factors]);
+    }
+
+    my $min_prime    = _next_possible_prime($trial_limit);
+    my $min_prime_sq = Math::GMPz::Rmpz_init_set_str("$min_prime", 10);
+    Math::GMPz::Rmpz_mul_ui($min_prime_sq, $min_prime_sq, $min_prime);
+
+    # Done immediately if r < min_prime^2 (r is proven prime) or limit <= trial_limit
+    if ($limit_covered || Math::GMPz::Rmpz_cmp($r, $min_prime_sq) < 0) {
+        push @trial_factors, $r;
+        return _array([map { bless \$_ } @trial_factors]);
+    }
+
+    my $limit_sqrt =
+      (defined($limit_str) && $target_bits < _BRENT_MAX_BITS)
+      ? Math::Prime::Util::GMP::sqrtint($limit_str)
+      : undef;
+
+    my @rem_factors = _factor_cofactor($r, $target_bits, $ecm_table, $limit_sqrt, $min_prime, 0);
+
+    return _array([(map { bless \$_ } @trial_factors), (map { _set_int($_) } @rem_factors),])->isort;
 }
 
 sub trial_factor {
