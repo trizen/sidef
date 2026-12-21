@@ -44413,8 +44413,8 @@ sub _is_korselt_number {
     return 0 if $halve && Math::GMPz::Rmpz_tstbit($n, 1);    # require n == 1 (mod 4)
     Math::GMPz::Rmpz_cmp_ui($n, $min_val) >= 0 or return 0;
 
-    state $target         = Math::GMPz::Rmpz_init_nobless();
-    state $tmp            = Math::GMPz::Rmpz_init_nobless();
+    state $target         = Math::GMPz::Rmpz_init();
+    state $tmp            = Math::GMPz::Rmpz_init();
     state $max_rand_prime = CORE::int(CORE::sqrt(ULONG_MAX)) - 1;
 
     if ($sign < 0) {
