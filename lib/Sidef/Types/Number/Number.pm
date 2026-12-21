@@ -24853,8 +24853,8 @@ sub _record_factors {
 sub _factor_with_pollard_rho {
     my ($cofactor, $iterations) = @_;
 
-    $cofactor = Math::GMPz::Rmpz_get_str(_any2mpz($cofactor), 10) if ref($cofactor);
-    return ($cofactor)                                            if $cofactor eq '0' || $cofactor eq '1';
+    $cofactor = "$cofactor" if ref($cofactor);
+    return ($cofactor)      if ($cofactor eq '0' || $cofactor eq '1');
 
     my @factors;
     my $iter_sq = Math::Prime::Util::GMP::mulint($iterations, $iterations);
@@ -25310,7 +25310,7 @@ sub _check_special_factors {
             $found += scalar(_factor($remainder));
         }
         else {
-            $seen_primes{"$_->[0]"} = 1 foreach _factor_exp($remainder);
+            $seen_primes{"$_->[0]"} = 1 for _factor_exp($remainder);
             $found = scalar(keys %seen_primes);
         }
     }
@@ -25327,6 +25327,7 @@ sub _has_prime_factor_count {
       defined($k)
       ? do { ref($k) eq __PACKAGE__ or _valid(\$k); _any2ui($$k) // return $FALSE }
       : 2;
+
     my $initial_k = $needed_k;
 
     # Trivial / native-integer fast paths (avoid calling is_semiprime on bigints to prevent recursion)
@@ -25338,11 +25339,22 @@ sub _has_prime_factor_count {
     my $cofactor = _sanitize_mpz($$n_obj) // return $FALSE;
     return $FALSE if Math::GMPz::Rmpz_sgn($cofactor) <= 0;
 
+    # Fast C path for machine-word cofactors (also covers huge 2^v * s where s < 2^64)
+    if (HAS_PRIME_UTIL && Math::GMPz::Rmpz_fits_ulong_p($cofactor)) {
+        my $val = Math::GMPz::Rmpz_get_ui($cofactor);
+        my $res =
+          $with_multiplicity
+          ? Math::Prime::Util::is_almost_prime($needed_k, $val)
+          : Math::Prime::Util::is_omega_prime($needed_k, $val);
+        return $res ? $TRUE : $FALSE;
+    }
+
     my (@known_factors, %seen_known);
     my $reanchored = 0;
 
     # Strip all factors of 2 in O(1); handles powers of 2 immediately and guarantees odd $cofactor
     my $v2 = Math::GMPz::Rmpz_scan1($cofactor, 0);
+
     if ($v2 > 0) {
         my $odd_part = Math::GMPz::Rmpz_init();    # Blessed: auto-freed by DESTROY()
         Math::GMPz::Rmpz_tdiv_q_2exp($odd_part, $cofactor, $v2);
@@ -25368,17 +25380,7 @@ sub _has_prime_factor_count {
     my $bit_len = Math::GMPz::Rmpz_sizeinbase($cofactor, 2);
 
     # Odd cofactor satisfies r >= 3^m; since 3^12 > 2^19, reject if 19*m >= 12*bitlen
-    return $FALSE if $needed_k >= $bit_len || 19 * $needed_k >= 12 * $bit_len;
-
-    # Fast C path for machine-word cofactors (also covers huge 2^v * s where s < 2^64)
-    if (HAS_PRIME_UTIL && Math::GMPz::Rmpz_fits_ulong_p($cofactor)) {
-        my $val = Math::GMPz::Rmpz_get_ui($cofactor);
-        my $res =
-          $with_multiplicity
-          ? Math::Prime::Util::is_almost_prime($needed_k, $val)
-          : Math::Prime::Util::is_omega_prime($needed_k, $val);
-        return $res ? $TRUE : $FALSE;
-    }
+    return $FALSE if ($needed_k >= $bit_len || 19 * $needed_k >= 12 * $bit_len);
 
     # Exact odd-primorial lower bound for omega: r >= p_(m+1)# / 2 = 3 * 5 * ... * p_(m+1)
     if (!$with_multiplicity) {
@@ -25438,20 +25440,6 @@ sub _has_prime_factor_count {
                         my $found_obj = $r_obj->factor_upto($effective_bound);
                         $conj_rem     = ${$found_obj->pop};
                         @conj_factors = map { "$$_" } @$found_obj;
-
-                        # Guard: skip re-stripping when factor_upto already resolved the cofactor to 1.
-                        # (Can be removed entirely if factor_upto guarantees full prime multiplicities.)
-                        if (@conj_factors) {
-                            my $conj_rem_mpz = _any2mpz($conj_rem);
-                            if (Math::GMPz::Rmpz_cmp_ui($conj_rem_mpz, 1) != 0) {
-                                my ($stripped, @extra) = _strip_prime_powers($conj_rem_mpz, \@conj_factors, 0);
-                                if (@extra) {
-                                    $conj_rem_mpz = $stripped;
-                                    push @conj_factors, @extra;
-                                }
-                            }
-                            $conj_rem = $conj_rem_mpz;
-                        }
                     }
 
                     if (@conj_factors) {
@@ -30215,7 +30203,7 @@ sub _build_factorization_blocks {
             Sidef::Types::Block::Block->new(code => sub { $_[0]->pp1_factor($b5e4) }),
             Sidef::Types::Block::Block->new(code => sub { $_[0]->pbrent_factor($b1e5) }),
             Sidef::Types::Block::Block->new(code => sub { $_[0]->chebyshev_factor($b5e2) }),
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->phi_finder_factor($b5e2) }),
+            ## Sidef::Types::Block::Block->new(code => sub { say$_[0];$_[0]->phi_finder_factor($b5e2) }),
            ];
 }
 
@@ -30232,9 +30220,9 @@ sub _run_special_methods {
     state $bounds_cold = {};
 
     # Hot hit: single hash lookup, zero writes, zero subroutine calls.
-    my $b = $bounds_hot->{$m_key};
-    unless ($b) {
-        $b = delete($bounds_cold->{$m_key}) // do {
+    my $B = $bounds_hot->{$m_key};
+    unless ($B) {
+        $B = delete($bounds_cold->{$m_key}) // do {
             my $mp1 = $m->inc;
             {
              mp1  => $mp1,
@@ -30248,35 +30236,35 @@ sub _run_special_methods {
         };
         ($bounds_cold, $bounds_hot) = ($bounds_hot, {})
           if keys(%$bounds_hot) >= _BOUNDS_CACHE_GEN_MAX;
-        $bounds_hot->{$m_key} = $b;
+        $bounds_hot->{$m_key} = $B;
     }
 
-    return if _collect_factors($n->trial_factor($b->{b1e5}),  $ctx);
+    return if _collect_factors($n->trial_factor($B->{b1e5}),  $ctx);
     return if _collect_factors($n->germain_factor,            $ctx);
-    return if _collect_factors($n->holf_factor($b->{b1e4}),   $ctx);
-    return if _collect_factors($n->fermat_factor($b->{b1e3}), $ctx);
+    return if _collect_factors($n->holf_factor($B->{b1e4}),   $ctx);
+    return if _collect_factors($n->fermat_factor($B->{b1e3}), $ctx);
 
     my $bits = Math::GMPz::Rmpz_sizeinbase($z, 2);
 
     if ($bits <= 500) {    # slow
-        return if _collect_factors($n->flt_factor($b->{b1e2}), $ctx);
+        return if _collect_factors($n->flt_factor($B->{b1e2}), $ctx);
     }
 
     my $isqrt_log2 = CORE::int(CORE::sqrt($bits));
-    my $mp1        = $b->{mp1};
+    my $mp1        = $B->{mp1};
 
     return if _collect_factors($n->dop_factor($mp1->mul(_set_int($isqrt_log2 << 1))), $ctx);
-    return if _collect_factors($n->miller_factor($b->{b5}),                           $ctx);
+    return if _collect_factors($n->miller_factor($B->{b5}),                           $ctx);
     return if _collect_factors($n->fibonacci_factor,                                  $ctx);
-    return if _collect_factors($n->lucas_factor(undef, $b->{two}),                    $ctx);
+    return if _collect_factors($n->lucas_factor(undef, $B->{two}),                    $ctx);
     return if _collect_factors($n->cop_factor($mp1->mul(_set_int($isqrt_log2))),      $ctx);
 
     if ($bits <= 1500) {
         return if _collect_factors($n->cyclotomic_factor(), $ctx);
     }
 
-    return if _collect_factors($n->phi_finder_factor($b->{b1e3}), $ctx);
-    return if _collect_factors($n->pell_factor($b->{b1e2}),       $ctx);
+    return if _collect_factors($n->phi_finder_factor($B->{b1e3}), $ctx);
+    return if _collect_factors($n->pell_factor($B->{b1e2}),       $ctx);
 
     return;
 }
@@ -44368,11 +44356,13 @@ sub _check_heavy_factors {
 
     my @queue = @$factors_ref;
 
-    if (@queue == 1 && Math::GMPz::Rmpz_sizeinbase($remainder, 10) > SPECIAL_FACTORS_MIN) {
-        @queue = map { $$_ } @{_set_int($remainder)->special_factors};
-    }
-
-    my @methods    = (@$methods_ref, sub { _factor($_[0]) });
+    my @methods = (
+        @$methods_ref,
+        sub {
+            map { $$_ } @{_set_int($_[0])->factor_upto(_set_int(1e6))};
+        },
+        sub { _factor($_[0]) }
+    );
     my $method_idx = 0;
 
     while (@queue) {
