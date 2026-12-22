@@ -92,6 +92,7 @@ use constant {
     TWO   => bless(\(my $two   = 2)),
     THREE => bless(\(my $three = 3)),
     FOUR  => bless(\(my $four  = 4)),
+    FIVE  => bless(\(my $five  = 5)),
     TEN   => bless(\(my $ten   = 10)),
     ZERO  => bless(\(my $zero  = 0)),
     MONE  => bless(\(my $mone  = -1)),
@@ -121,7 +122,7 @@ use constant {
 
     SMALL_INTS_SIZE => $#SMALL_INTS,
 
-    YAFU_MIN               => 80,     # in decimal digits
+    YAFU_MIN               => 120,    # in decimal digits
     FACTORDB_MIN           => 65,     # in decimal digits
     SPECIAL_FACTORS_MIN    => 36,     # in decimal digits (must be greater than SMALL_NUMBER_MAX_BITS)
     SMALL_NUMBER_MAX_BITS  => 128,    # in bits (numbers that can be factorized fast)
@@ -1446,7 +1447,7 @@ sub _factor_generic {
     }
 
     # 3. YAFU Strategy
-    if (0 and $len >= YAFU_MIN and $USE_YAFU and -t STDIN) {
+    if ($len >= YAFU_MIN and $USE_YAFU and -t STDIN) {
         my @yafu = _factor_yafu($n);
         if (@yafu) {
             say STDERR "YAFU: Success!" if $VERBOSE;
@@ -25185,7 +25186,7 @@ sub _inspect_cofactor {
 sub _check_special_factors {
     my ($source_obj, $target_k, $effective_bound, $known_factors_ref, $exp, $with_multiplicity) = @_;
 
-    my @special_factors = @{$source_obj->special_factors(_set_int($exp - 6))};
+    my @special_factors = @{$source_obj->special_factors(_set_int($exp - 5))};
     my @gcd_factors     = @{$source_obj->gcd_factors(_array([@special_factors, map { _set_int($_) } @$known_factors_ref]))};
 
     return {verdict => 0} if $with_multiplicity && @gcd_factors > $target_k;
@@ -25429,7 +25430,7 @@ sub _has_prime_factor_count {
                     else {
                         my $r_obj          = _set_int($cofactor);
                         my $root_bound     = $r_obj->iroot(_set_int($needed_k))->inc;
-                        my $fallback_bound = _set_int($proven_bound)->ipow(THREE);
+                        my $fallback_bound = _set_int($proven_bound)->ipow(FIVE)->isqrt;
 
                         $effective_bound =
                             $root_bound->lt($fallback_bound)
@@ -25459,7 +25460,7 @@ sub _has_prime_factor_count {
             my $r_bits = Math::GMPz::Rmpz_sizeinbase($cofactor, 2);
             last if _exceeds_trial_division_cutoff($exp, $r_bits);
 
-            if ($exp >= 6) {
+            if ($exp >= 5) {
                 my $spec_obj   = $reanchored ? _set_int($cofactor) : $n_obj;
                 my $spec_k     = $reanchored ? $needed_k           : $initial_k;
                 my $spec_known = $reanchored ? []                  : \@known_factors;
