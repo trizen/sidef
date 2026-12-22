@@ -1446,7 +1446,7 @@ sub _factor_generic {
     }
 
     # 3. YAFU Strategy
-    if ($len >= YAFU_MIN and $USE_YAFU and -t STDIN) {
+    if (0 and $len >= YAFU_MIN and $USE_YAFU and -t STDIN) {
         my @yafu = _factor_yafu($n);
         if (@yafu) {
             say STDERR "YAFU: Success!" if $VERBOSE;
