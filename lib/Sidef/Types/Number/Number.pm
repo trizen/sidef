@@ -25427,13 +25427,14 @@ sub _has_prime_factor_count {
                         $effective_bound = $proven_bound * $proven_bound;
                     }
                     else {
-                        my $r_obj      = _set_int($cofactor);
-                        my $root_bound = $r_obj->iroot(_set_int($needed_k))->inc;
+                        my $r_obj          = _set_int($cofactor);
+                        my $root_bound     = $r_obj->iroot(_set_int($needed_k))->inc;
+                        my $fallback_bound = _set_int($proven_bound)->ipow(THREE);
 
                         $effective_bound =
-                          (CORE::length("$root_bound") <= 20)
+                            $root_bound->lt($fallback_bound)
                           ? $root_bound
-                          : _set_int($proven_bound)->sqr;
+                          : $fallback_bound;
 
                         say STDERR "ECM trial limit: $effective_bound" if $VERBOSE;
 
