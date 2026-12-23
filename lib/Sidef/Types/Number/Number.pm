@@ -24849,90 +24849,6 @@ sub _record_factors {
     return $added;
 }
 
-# Factors small/medium parts of $cofactor using Brent's variant of Pollard's rho
-# (falling back to standard rho). Returns ($remaining_cofactor, @prime_factors).
-sub _factor_with_pollard_rho {
-    my ($cofactor, $iterations) = @_;
-
-    $cofactor = "$cofactor" if ref($cofactor);
-    return ($cofactor)      if ($cofactor eq '0' || $cofactor eq '1');
-
-    my @factors;
-    my $iter_sq = Math::Prime::Util::GMP::mulint($iterations, $iterations);
-
-    # When $cofactor < $iterations^2, finish directly rather than running Pollard's rho
-    if (Math::Prime::Util::GMP::cmpint($cofactor, $iter_sq) < 0) {
-        return ('1', _factor($cofactor));
-    }
-
-    while ($cofactor ne '1') {
-        my @batch  = Math::Prime::Util::GMP::pbrent_factor($cofactor, $iterations);
-        my $method = 'pbrent_factor';
-
-        if (@batch <= 1) {
-            $cofactor = "$batch[0]" if @batch;
-            last                    if $cofactor eq '1';
-
-            if (Math::Prime::Util::GMP::cmpint($cofactor, $iter_sq) < 0) {
-                push @factors, _factor($cofactor);
-                $cofactor = '1';
-                last;
-            }
-            if ($iterations >= 1e4 && _is_prob_prime($cofactor)) {
-                push @factors, $cofactor;
-                $cofactor = '1';
-                last;
-            }
-
-            last unless @batch;
-
-            @batch  = Math::Prime::Util::GMP::prho_factor($cofactor, $iterations);
-            $method = 'prho_factor';
-            if (@batch <= 1) {
-                $cofactor = "$batch[0]" if @batch;
-                last;
-            }
-        }
-
-        # Select the numerically largest element as the remaining cofactor instead of assuming sort order
-        my $max_idx = 0;
-        my $max_len = CORE::length($batch[0]);
-        for my $i (1 .. $#batch) {
-            my $len = CORE::length($batch[$i]);
-            if ($len > $max_len || ($len == $max_len && $batch[$i] gt $batch[$max_idx])) {
-                $max_idx = $i;
-                $max_len = $len;
-            }
-        }
-        $cofactor = splice(@batch, $max_idx, 1);
-
-        say STDERR "$method(r, $iterations): @batch" if $VERBOSE;
-
-        my @prime_batch = map { _is_prob_prime($_) ? $_ : _factor($_) } @batch;
-        push @factors, @prime_batch;
-
-        my ($stripped, @extra) = _strip_prime_powers($cofactor, \@prime_batch, 1);
-        if (@extra) {
-            push @factors, @extra;
-            $cofactor = Math::GMPz::Rmpz_get_str($stripped, 10);
-        }
-        last if $cofactor eq '1';
-
-        if (Math::Prime::Util::GMP::cmpint($cofactor, $iter_sq) < 0) {
-            push @factors, _factor($cofactor);
-            $cofactor = '1';
-            last;
-        }
-        elsif ($iterations >= 1e4 && _is_prob_prime($cofactor)) {
-            push @factors, $cofactor;
-            $cofactor = '1';
-            last;
-        }
-    }
-
-    return ($cofactor, @factors);
-}
-
 # Bit-length cutoffs at which trial division at 10^$exp hands off to full factoring
 sub _exceeds_trial_division_cutoff {
     my ($exp, $bit_len) = @_;
@@ -25423,26 +25339,20 @@ sub _has_prime_factor_count {
                 if ($digits >= SPECIAL_FACTORS_MIN && $digits <= 500) {
                     my ($conj_rem, @conj_factors);
 
-                    if ($exp <= 2) {
-                        ($conj_rem, @conj_factors) = _factor_with_pollard_rho($cofactor, 2 * $proven_bound);
-                        $effective_bound = $proven_bound * $proven_bound;
-                    }
-                    else {
-                        my $r_obj          = _set_int($cofactor);
-                        my $root_bound     = $r_obj->iroot(_set_int($needed_k))->inc;
-                        my $fallback_bound = _set_int($proven_bound)->ipow(FIVE)->isqrt;
+                    my $r_obj          = _set_int($cofactor);
+                    my $root_bound     = $r_obj->iroot(_set_int($needed_k))->inc;
+                    my $fallback_bound = _set_int($proven_bound)->ipow(FIVE)->isqrt;
 
-                        $effective_bound =
-                            $root_bound->lt($fallback_bound)
-                          ? $root_bound
-                          : $fallback_bound;
+                    $effective_bound =
+                        $root_bound->lt($fallback_bound)
+                      ? $root_bound
+                      : $fallback_bound;
 
-                        say STDERR "ECM trial limit: $effective_bound" if $VERBOSE;
+                    say STDERR "ECM trial limit: $effective_bound" if $VERBOSE;
 
-                        my $found_obj = $r_obj->factor_upto($effective_bound);
-                        $conj_rem     = ${$found_obj->pop};
-                        @conj_factors = map { "$$_" } @$found_obj;
-                    }
+                    my $found_obj = $r_obj->factor_upto($effective_bound);
+                    $conj_rem     = ${$found_obj->pop};
+                    @conj_factors = map { "$$_" } @$found_obj;
 
                     if (@conj_factors) {
                         $needed_k -= _record_factors(\@conj_factors, \@known_factors, \%seen_known, $with_multiplicity, !$reanchored);
@@ -30734,7 +30644,7 @@ sub _factor_bounded {
             push @out, (@prime_factors) x $multiplicity;
             next;
         }
-        if (Math::Prime::Util::GMP::is_prob_prime($cand_str)) {
+        if (_is_prob_prime($cand_str)) {
             push @out, ($cand_str) x $multiplicity;
             next;
         }
@@ -30863,7 +30773,7 @@ sub factor_upto {
           : Math::Prime::Util::GMP::factor($rem_str);
     }
     else {
-        my $min_prime    = Math::Prime::Util::GMP::next_prime($trial_limit);
+        my $min_prime    = _next_prime($trial_limit);
         my $min_prime_sq = Math::GMPz::Rmpz_init_set_ui($min_prime);
         Math::GMPz::Rmpz_mul_ui($min_prime_sq, $min_prime_sq, $min_prime);
         @rem_factors = _factor_bounded($rem_mpz, $limit_bits, $min_prime_sq);
@@ -30871,7 +30781,7 @@ sub factor_upto {
 
     @rem_factors = sort { length($a) <=> length($b) || $a cmp $b } @rem_factors if @rem_factors > 1;
 
-    return _array([(map { bless \$_ } @trial_factors), (map { _set_int($_) } @rem_factors),]);
+    return _array([(map { bless \$_ } @trial_factors), (map { _set_int($_) } @rem_factors)]);
 }
 
 sub trial_factor {
