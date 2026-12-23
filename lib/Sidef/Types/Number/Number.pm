@@ -30474,7 +30474,7 @@ use constant {
               _TRIAL_FAST_LIMIT    => 1 << 13,
               _TRIAL_PRIMORIAL_MAX => 1 << 16,
               _RHO_MAX_BITS        =>  22,                           # monotonic mean crossover vs scale-all 4.5x ECM (~22.8b)
-              _RHO_C               =>  3.95,                         # just under Brent's 4x->8x pow2 cliff (~0.55x rounds vs 6.5)
+              _RHO_C               =>  6,                            # just under Brent's 4x->8x pow2 cliff (~0.55x rounds vs 6.5)
               _RHO_MIN_ROUNDS      =>  512,
               _RHO_BATCH_MARGIN    =>  128,                          # cushion for MPU::GMP batched gcd
               _ECM_SCALE           =>  4.5,                          # tier 55 pure-ECM miss: ~5.2e-5 MLE (<=1.1e-4 95% UB)
