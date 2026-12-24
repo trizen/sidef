@@ -125,8 +125,8 @@ use constant {
     YAFU_MIN               => 120,    # in decimal digits
     FACTORDB_MIN           => 65,     # in decimal digits
     SPECIAL_FACTORS_MIN    => 36,     # in decimal digits (must be greater than SMALL_NUMBER_MAX_BITS)
-    SMALL_NUMBER_MAX_BITS  => 128,    # in bits (numbers that can be factorized fast)
-    MEDIUM_NUMBER_MAX_BITS => 160,    # in bits (numbers that can be factorized moderately fast)
+    SMALL_NUMBER_MAX_BITS  => 160,    # in bits (numbers that can be factorized fast)
+    MEDIUM_NUMBER_MAX_BITS => 180,    # in bits (numbers that can be factorized moderately fast)
 
     # Check if we have a recent enough version of Math::Prime::Util (>= 0.75)
     HAS_NEW_PRIME_UTIL => (HAS_PRIME_UTIL and defined(&Math::Prime::Util::sopfr)) // 0,
@@ -28735,8 +28735,7 @@ sub _znlog_bsgs {    # Baby-step, Giant-step algorithm
         # Phase 1: Baby Steps
         # Calculate g^j mod p for 0 <= j < m
         for my $j (0 .. $max_m - 1) {
-
-            my $key = Math::GMPz::Rmpz_get_str($current_baby, 62);
+            my $key = Math::GMPz::Rmpz_fdiv_ui($current_baby, 4294967291);
 
             # Keep the smallest j for a given value to ensure minimal exponent
             $baby_steps{$key} = $j if !exists $baby_steps{$key};
@@ -28752,7 +28751,7 @@ sub _znlog_bsgs {    # Baby-step, Giant-step algorithm
 
         # Calculate a * (g^{-m})^i mod p for 0 <= i < m
         for my $i (0 .. $max_m - 1) {
-            my $key = Math::GMPz::Rmpz_get_str($current_giant, 62);
+            my $key = Math::GMPz::Rmpz_fdiv_ui($current_giant, 4294967291);
 
             if (exists $baby_steps{$key}) {
                 my $j = $baby_steps{$key};
@@ -30094,28 +30093,28 @@ sub _separate_factors {
 sub _build_factorization_blocks {
     my ($m) = @_;
 
-    my $b10  = $m->mul(_set_int(10));
-    my $b20  = $m->mul(_set_int(20));
-    my $b5e2 = $m->mul(_set_int(500));
-    my $b6e2 = $m->mul(_set_int(600));
-    my $b2e3 = $m->mul(_set_int(2_000));
-    my $b1e4 = $m->mul(_set_int(10_000));
-    my $b2e4 = $m->mul(_set_int(20_000));
-    my $b5e4 = $m->mul(_set_int(50_000));
-    my $b1e5 = $m->mul(_set_int(100_000));
-    my $b2e5 = $m->mul(_set_int(200_000));
+    my $b1e2  = $m->mul(_set_int(100));
+    my $b6e2  = $m->mul(_set_int(600));
+    my $b2e3  = $m->mul(_set_int(2_000));
+    my $b25e2 = $m->mul(_set_int(2_500));
+    my $b5e3  = $m->mul(_set_int(5_000));
+    my $b1e4  = $m->mul(_set_int(10_000));
+    my $b25e3 = $m->mul(_set_int(25_000));
+    my $b5e4  = $m->mul(_set_int(50_000));
+    my $b1e5  = $m->mul(_set_int(100_000));
 
-    return [Sidef::Types::Block::Block->new(code => sub { $_[0]->fermat_factor($b1e4) }),
+    # Keep ECM curve count fixed so runtime scales O(m) instead of O(m^2).
+    my $c10 = _set_int(10);
+
+    return [Sidef::Types::Block::Block->new(code => sub { $_[0]->fermat_factor($b25e3) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->phi_finder_factor($b1e2) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->chebyshev_factor($b25e2) }),
             Sidef::Types::Block::Block->new(code => sub { $_[0]->holf_factor($b1e4) }),
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->pell_factor($b5e2) }),
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->pm1_factor($b2e4, $b2e5) }),
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->ecm_factor($b6e2, $b20) }),
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->ecm_factor($b2e3, $b10) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->pbrent_factor($b5e3) }),
             Sidef::Types::Block::Block->new(code => sub { $_[0]->pm1_factor($b1e5) }),
             Sidef::Types::Block::Block->new(code => sub { $_[0]->pp1_factor($b5e4) }),
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->pbrent_factor($b1e5) }),
-            Sidef::Types::Block::Block->new(code => sub { $_[0]->chebyshev_factor($b5e2) }),
-            ## Sidef::Types::Block::Block->new(code => sub { say$_[0];$_[0]->phi_finder_factor($b5e2) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->ecm_factor($b6e2, $c10) }),
+            Sidef::Types::Block::Block->new(code => sub { $_[0]->ecm_factor($b2e3, $c10) }),
            ];
 }
 
@@ -30131,19 +30130,19 @@ sub _run_special_methods {
     state $bounds_hot  = {};
     state $bounds_cold = {};
 
-    # Hot hit: single hash lookup, zero writes, zero subroutine calls.
     my $B = $bounds_hot->{$m_key};
     unless ($B) {
         $B = delete($bounds_cold->{$m_key}) // do {
             my $mp1 = $m->inc;
             {
              mp1  => $mp1,
-             b5   => $mp1->mul(_set_int(5)),
+             two  => $mp1->mul(TWO),
+             b25  => $mp1->mul(_set_int(25)),
+             b50  => $mp1->mul(_set_int(50)),
              b1e2 => $mp1->mul(_set_int(100)),
              b1e3 => $mp1->mul(_set_int(1_000)),
-             b1e4 => $mp1->mul(_set_int(10_000)),
+             b5e3 => $mp1->mul(_set_int(5_000)),
              b1e5 => $mp1->mul(_set_int(100_000)),
-             two  => $mp1->mul(TWO),
             };
         };
         ($bounds_cold, $bounds_hot) = ($bounds_hot, {})
@@ -30151,32 +30150,30 @@ sub _run_special_methods {
         $bounds_hot->{$m_key} = $B;
     }
 
-    return if _collect_factors($n->trial_factor($B->{b1e5}),  $ctx);
-    return if _collect_factors($n->germain_factor,            $ctx);
-    return if _collect_factors($n->holf_factor($B->{b1e4}),   $ctx);
-    return if _collect_factors($n->fermat_factor($B->{b1e3}), $ctx);
+    my $bits       = Math::GMPz::Rmpz_sizeinbase($z, 2);
+    my $isqrt_log2 = CORE::int(CORE::sqrt($bits));
+    my $b_isqrt    = $B->{mp1}->mul(_set_int($isqrt_log2));
 
-    my $bits = Math::GMPz::Rmpz_sizeinbase($z, 2);
+    return if _collect_factors($n->trial_factor($B->{b1e5}),      $ctx);
+    return if _collect_factors($n->germain_factor,                $ctx);
+    return if _collect_factors($n->fermat_factor($B->{b1e3}),     $ctx);
+    return if _collect_factors($n->pell_factor($B->{b1e2}),       $ctx);
+    return if _collect_factors($n->miller_factor($B->{two}),      $ctx);
+    return if _collect_factors($n->dop_factor($b_isqrt),          $ctx);
+    return if _collect_factors($n->phi_finder_factor($B->{b1e3}), $ctx);
+    return if _collect_factors($n->cop_factor($b_isqrt),          $ctx);
+    return if _collect_factors($n->holf_factor($B->{b5e3}),       $ctx);
 
-    if ($bits <= 500) {    # slow
-        return if _collect_factors($n->flt_factor($B->{b1e2}), $ctx);
+    if ($bits <= 1000) {
+        return if _collect_factors($n->flt_factor($B->{b25}), $ctx);
     }
 
-    my $isqrt_log2 = CORE::int(CORE::sqrt($bits));
-    my $mp1        = $B->{mp1};
-
-    return if _collect_factors($n->dop_factor($mp1->mul(_set_int($isqrt_log2 << 1))), $ctx);
-    return if _collect_factors($n->miller_factor($B->{b5}),                           $ctx);
-    return if _collect_factors($n->fibonacci_factor,                                  $ctx);
-    return if _collect_factors($n->lucas_factor(undef, $B->{two}),                    $ctx);
-    return if _collect_factors($n->cop_factor($mp1->mul(_set_int($isqrt_log2))),      $ctx);
+    return if _collect_factors($n->fibonacci_factor, $ctx);
 
     if ($bits <= 1500) {
-        return if _collect_factors($n->cyclotomic_factor(), $ctx);
+        return if _collect_factors($n->cyclotomic_factor(),            $ctx);
+        return if _collect_factors($n->lucas_factor(undef, $B->{two}), $ctx);
     }
-
-    return if _collect_factors($n->phi_finder_factor($B->{b1e3}), $ctx);
-    return if _collect_factors($n->pell_factor($B->{b1e2}),       $ctx);
 
     return;
 }
@@ -30273,7 +30270,7 @@ sub special_factors {
         my $sqrt_n = Math::GMPz::Rmpz_init();
         Math::GMPz::Rmpz_sqrt($sqrt_n, $z);
 
-        my $rec_m = $m->is_positive ? ONE : ZERO;
+        my $rec_m = ZERO;
         _run_special_methods($n, $z, $m, $m_key, [\@factors, \%rec_tried, $sqrt_n, $rec_m]);
 
         my $refined = $n->gcd_factors(_array(\@factors));
@@ -32053,7 +32050,7 @@ sub phi_finder_factor {
             }
         }
 
-        my $key = Math::GMPz::Rmpz_get_ui($u);
+        my $key = Math::GMPz::Rmpz_fdiv_ui($u, 4294967291);
         if (exists $baby{$key}) {
             if (ref $baby{$key}) {
                 push @{$baby{$key}}, $j;
@@ -32092,7 +32089,7 @@ sub phi_finder_factor {
     my $q_mpz = Math::GMPz::Rmpz_init_set_ui(1);
 
     while (1) {
-        my $key = Math::GMPz::Rmpz_get_ui($g);
+        my $key = Math::GMPz::Rmpz_fdiv_ui($g, 4294967291);
         if (exists $baby{$key}) {
             my $val = $baby{$key};
             for my $j (ref($val) ? @$val : $val) {
