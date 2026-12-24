@@ -25317,7 +25317,7 @@ sub _has_prime_factor_count {
         my $max_exp      = (INTSIZE == 32) ? 8 : 9;
         my $max_conj_exp = (INTSIZE == 32) ? 5 : 7;
 
-        foreach my $exp (2 .. $max_exp) {
+        foreach my $exp (3 .. $max_exp) {
             my $proven_bound    = 10**$exp;         # <= 10^9, exact native integer
             my $effective_bound = $proven_bound;    # May be raised heuristically by rho / ECM
 
@@ -25331,12 +25331,12 @@ sub _has_prime_factor_count {
             $verdict = _inspect_cofactor(\$cofactor, \$needed_k, \$reanchored, \$is_powerfree_comp, $proven_bound, $effective_bound, $with_multiplicity);
             return ($verdict ? $TRUE : $FALSE) if defined $verdict;
 
-            # Conjectured factoring phase (Pollard's rho for exp <= 2; bounded ECM for exp >= 3)
+            # Conjectured factoring phase
             # Note: $needed_k >= 2 is guaranteed here by _inspect_cofactor above.
-            if ($exp <= $max_conj_exp && $USE_CONJECTURES) {
-                my $digits = Math::GMPz::Rmpz_sizeinbase($cofactor, 10);
+            if ($exp >= 4 and $exp <= $max_conj_exp && $USE_CONJECTURES) {
+                my $bits = Math::GMPz::Rmpz_sizeinbase($cofactor, 2);
 
-                if ($digits >= SPECIAL_FACTORS_MIN && $digits <= 500) {
+                if ($bits > MEDIUM_NUMBER_MAX_BITS && $bits <= 1500) {
                     my ($conj_rem, @conj_factors);
 
                     my $r_obj          = _set_int($cofactor);
