@@ -30398,7 +30398,7 @@ use constant {
               _QS_LOG_MS_INTERCEPT => -12.445427,                    # log(T_SIQS_ms) fit on 35d, 45d, 55d
               _QS_LOG_MS_SLOPE     =>  0.734222,
              };
-use constant _LN2 => log(2);
+use constant _LN2 => CORE::log(2);
 
 # [tier_bits, B1, base_curves] — B1 is clamped monotonically below.
 my @_ECM_TABLE = (
@@ -30455,7 +30455,7 @@ my @_ECM_TABLE = (
 
 sub _log2_mpz {
     my ($mantissa, $exponent) = Math::GMPz::Rmpz_get_d_2exp($_[0]);
-    return log($mantissa) / _LN2 + $exponent;
+    return CORE::log($mantissa) / _LN2 + $exponent;
 }
 
 sub _p1_b2 {
@@ -30466,7 +30466,7 @@ sub _p1_b2 {
 # Hit needs 2^k - 1 >= mu and 2^k >= lambda; for mu, lambda <= max_walk, hit <= 2^k - 1 + max_walk.
 sub _brent_rounds {
     my ($target_bits) = @_;
-    my $max_walk      = int(_RHO_C * (2**($target_bits / 2)) * (1 + 1e-9)) + 2;
+    my $max_walk      = CORE::int(_RHO_C * (2**($target_bits / 2)) * (1 + 1e-9)) + 2;
     my $threshold     = $max_walk + 1;
     my $pow2          = 1;
     $pow2 <<= 1 while $pow2 < $threshold;
@@ -30476,8 +30476,8 @@ sub _brent_rounds {
 
 sub _qs_predicted_ms {
     my ($digits) = @_;
-    my $ln_n = $digits * log(10);
-    return exp(_QS_LOG_MS_INTERCEPT + _QS_LOG_MS_SLOPE * sqrt($ln_n * log($ln_n)));
+    my $ln_n = $digits * CORE::log(10);
+    return CORE::exp(_QS_LOG_MS_INTERCEPT + _QS_LOG_MS_SLOPE * CORE::sqrt($ln_n * CORE::log($ln_n)));
 }
 
 # Max 1x ECM pre-pass tier whose cumulative miss cost stays <= 30% of predicted T_SIQS.
@@ -30535,11 +30535,11 @@ sub _build_ecm_steps {
             $eff_p1    = 1.0;
         }
 
-        my $total = int($base_curves * $eff_scale + 1 - 1e-9);
+        my $total = CORE::int($base_curves * $eff_scale + 1 - 1e-9);
         $total_work += $bound1 * $total;
 
         if ($pass1_scale > 0) {
-            my $c1 = int($base_curves * $eff_p1 + 1 - 1e-9);
+            my $c1 = CORE::int($base_curves * $eff_p1 + 1 - 1e-9);
             $c1 = $total if $c1 > $total;
             my $c2 = $total - $c1;
 
@@ -30587,7 +30587,7 @@ sub _run_ecm_steps {
                $bound1 >= 1_200
             && $last_p1_b1 < _P1_MAX_B1
             && ($bound1 >= 2 * $last_p1_b1
-                || ($idx == $last_idx && $bound1 >= int($last_p1_b1 * 1.5)))
+                || ($idx == $last_idx && $bound1 >= CORE::int($last_p1_b1 * 1.5)))
           ) {
             my $p1_b1   = ($bound1 > _P1_MAX_B1) ? _P1_MAX_B1 : $bound1;
             my @factors = grep { $_ ne '1' } Math::Prime::Util::GMP::pminus1_factor($cand_str, $p1_b1, _p1_b2($p1_b1));
@@ -30657,7 +30657,7 @@ sub _factor_bounded {
 
         my $sqrt_bits   = 0.5 * _log2_mpz($cand_mpz);
         my $target_bits = ($limit_bits < $sqrt_bits) ? $limit_bits : $sqrt_bits;
-        my $digits      = length($cand_str);
+        my $digits      = CORE::length($cand_str);
         my $exact       = 0;
         my @split;
 
@@ -30777,7 +30777,7 @@ sub factor_upto {
         @rem_factors = _factor_bounded($rem_mpz, $limit_bits, $min_prime_sq);
     }
 
-    @rem_factors = sort { length($a) <=> length($b) || $a cmp $b } @rem_factors if @rem_factors > 1;
+    @rem_factors = sort { CORE::length($a) <=> CORE::length($b) || $a cmp $b } @rem_factors if @rem_factors > 1;
 
     return _array([(map { bless \$_ } @trial_factors), (map { _set_int($_) } @rem_factors)]);
 }
