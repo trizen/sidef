@@ -31,7 +31,7 @@ use overload
     my $sig = @vars ? join(', ', @vars) : '';
 
     my $prefix =
-      $self->{type} eq 'block'
+      ($self->{type} // '') eq 'block'
       ? '{' . ($sig ? "|$sig|" : '')
       : "func ($sig) {";
 
@@ -83,7 +83,7 @@ sub is_identity {
 sub run {
 
     # Handle function calls
-    if ($_[0]->{type} eq 'func') {
+    if (exists($_[0]->{type}) and $_[0]->{type} eq 'func') {
         return shift(@_)->call(@_);
     }
 
@@ -347,7 +347,7 @@ sub _multiple_dispatch {
 
     foreach my $method (@methods) {
 
-        if ($method->{type} eq 'block') {
+        if (exists($method->{type}) and $method->{type} eq 'block') {
             return ($method, $method->{code}(@args));
         }
 
@@ -417,7 +417,7 @@ sub call {
     my ($block, @args) = @_;
 
     # Fast block call routing
-    if ($block->{type} eq 'block') {
+    if (exists($block->{type}) and $block->{type} eq 'block') {
         shift @_;
         goto $block->{code};
     }
