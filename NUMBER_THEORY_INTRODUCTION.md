@@ -2,7 +2,7 @@
 
 A research-oriented guide to exact arithmetic, computational number theory, algebraic structures, and analytic methods in Sidef.
 
-> **Documentation baseline:** Sidef 26.09 (September 2026). API names and semantics in this guide are checked against the Sidef POD documentation for that release. A newer development checkout may contain additional changes; consult the installed POD when behavior differs.
+> **Documentation baseline:** Sidef 26.12 (December 2026). API names and semantics in this guide are checked against the Sidef POD documentation for that release. A newer development checkout may contain additional changes; consult the installed POD when behavior differs.
 >
 > **Audience:** readers who have already completed `SIDEF_BEGINNER_GUIDE.md` and are comfortable with standard mathematical notation, elementary number theory, and basic programming. The focus here is on mathematical ideas that affect an implementation, the correct Sidef abstraction, and the limits of what a computation proves.
 
@@ -51,7 +51,7 @@ say primepi(1000)
 say 1000.primepi
 ```
 
-The functional form is often clearer when an operation has several arguments; method syntax is convenient for chains.
+The functional form is often clearer when an operation has several arguments; method syntax is convenient for chains. In Sidef 26.12, `say`, `print`, and `return` accept a full expression according to standard operator precedence (for example, `say 1 + 2` prints `3`, and `say (4).sqrt` evaluates `(4).sqrt` before printing), and prefix unary `^` binds more tightly than method calls so `^(10).map{.sqr}` is parsed as `(^10).map{.sqr}`.
 
 ### 1.2 Mathematical objects are not interchangeable
 
@@ -79,7 +79,7 @@ The guide uses standard arithmetic-function notation:
 - $\tau(n)=\sigma_0(n)$ — number of positive divisors; $\sigma_k(n)=\sum_{d\mid n} d^k$.
 - $\mu(n)$ — Möbius function; $M(x)=\sum_{n\le x} \mu(n)$.
 - $\omega(n)$ — number of distinct prime factors; $\Omega(n)$ — number counted with multiplicity.
-- $\\mathrm{rad}(n) = \prod_{p\mid n}p$
+- $\mathrm{rad}(n) = \prod_{p\mid n}p$
 - $v_p(n)$ — $p$-adic valuation.
 - $\Lambda(n)$ — von Mangoldt function; $\psi(x)=\sum_{n\le x}\Lambda(n)$ in analytic number theory. Sidef also has a *Dedekind psi arithmetic function* commonly written $\psi(n)$ (`psi(n)`); keep the two uses distinct in your notes.
 
@@ -187,7 +187,7 @@ say 123456789.commify
 
 Common conversions include `to_s`, `to_n`, `to_f`, `as_int`, `as_rat`, `as_frac`, `as_bin`, `as_oct`, `as_hex`, `as_dec`, and `base`. Use `to_f` deliberately: it discards exactness. `to_poly` lifts a scalar into a constant polynomial.
 
-`digits(base)` returns digits least-significant first; `bits` presents the binary digits most-significant first. `digit(k)` is indexed from the right for nonnegative $k$, while negative indices count from the left. `digits2num`/`from_digits` reconstruct a number from a digit array.
+`digits(base)` returns digits least-significant first; `bits` presents the binary digits most-significant first. In Sidef 26.12, `digits(n, base)` uses a generalized subquadratic algorithm for arbitrarily large bases `b` (removing the previous quadratic fallback). `digit(k)` is indexed from the right for nonnegative $k$, while negative indices count from the left. `digits2num`/`from_digits` reconstruct a number from a digit array.
 
 ```ruby
 say 1234.digits           # [4, 3, 2, 1]
@@ -314,7 +314,7 @@ The ordinal-looking methods `st`, `nd`, `rd`, and `th` all select the requested 
 
 ### 4.2 Ranges and lazy sequences
 
-Use `range(a,b,step)`, `a..b`, `downto`, `times`, and `run` to express finite iteration. For a long or conceptually infinite sequence, `Math.seq` constructs a lazy sequence:
+Use `range(a,b,step)`, `a..b`, `downto`, `times`, and `run` to express finite iteration. In Sidef 26.12, calling `.times` without a block returns a lazy/iterable range from `0` to `n-1` (for example, `5.times.map { _ }` yields `[0, 1, 2, 3, 4]`). For a long or conceptually infinite sequence, `Math.seq` constructs a lazy sequence:
 
 ```ruby
 var fibs = Math.seq(0, 1, {|a| a[-1] + a[-2]})
@@ -357,7 +357,7 @@ func superfactorial(n) {
 say harmonic(10)
 ```
 
-Sidef 26.09 includes `arithmetic_mean`, `geometric_mean`, `harmonic_mean`, `median`, `variance`, and `stddev` (also available as `avg` for arithmetic mean, as Math functions and Array methods).
+Sidef includes `arithmetic_mean`, `geometric_mean`, `harmonic_mean`, `median`, `variance`, and `stddev` (also available as `avg` for arithmetic mean, as Math functions and Array methods).
 
 Recursive definitions with repeated subproblems can use the `is cached` trait:
 
@@ -482,8 +482,8 @@ Sidef exposes dedicated factor finders, including:
 | Method | Intended situation |
 |---|---|
 | `trial_factor(n,limit)` | trial division by small factors |
-| `factor_upto(n,limit)` | get all factors <= `limit` |
-| `fermat_factor(n,reps)` | factors close to one another |
+| `factor_upto(n,limit)` | get all factors <= `limit` (reimplemented in 26.12 with tuned Rho/Brent, 2-pass ECM, and SIQS dispatch) |
+| `fermat_factor(n,reps)` | factors close to one another (uses a mod-120 quadratic-residue wheel in 26.12) |
 | `rho_factor(n,reps)`, `rho_brent_factor(n,reps)` | Pollard rho / Brent cycle method; useful for small factors |
 | `pm1_factor(n,B)` | a factor whose predecessor is smooth |
 | `pp1_factor(n,B)` | Williams $p+1$ method; useful when a factor has favorable group order |
@@ -493,9 +493,9 @@ Sidef exposes dedicated factor finders, including:
 | `holf_factor(n,reps)` | Hart one-line factorization |
 | `miller_factor(n,reps)`, `flt_factor(n,base,reps)` | specialized algebraic/Fermat-style factor attempts |
 | `lucas_factor(n,reps)`, `fibonacci_factor(n,bits)`, `pell_factor(n,reps)` | recurrence-based and algebraic factor attempts |
-| `cyclotomic_factor(n,bases...)`, `germain_factor(n)`, `chebyshev_factor(n,B,x)`, `special_factor(n,effort)` | structured identities and special forms |
+| `cyclotomic_factor(n,bases...)`, `germain_factor(n)`, `chebyshev_factor(n,B,x)`, `special_factor(n,effort)` | structured identities and special forms (`chebyshev_factor` adds Stage 2 BSGS and `lucasvmod` in 26.12; `special_factor` uses bounded LRU caches and tuned heuristics) |
 
-These methods are factor finders, not equally effective general-purpose algorithms. `factor` dispatches among methods and performs the broader workflow; the specialist methods are useful for research experiments and inputs with known structure. Their success depends on factor size, smoothness, and algebraic form.
+These methods are factor finders, not equally effective general-purpose algorithms. `factor` dispatches among methods and performs the broader workflow (relying on `Math::Prime::Util::GMP::factor()` rather than PARI/GP or YAFU in 26.12); the specialist methods are useful for research experiments and inputs with known structure. Their success depends on factor size, smoothness, and algebraic form.
 
 ---
 
@@ -533,6 +533,13 @@ say 10.prev_primes(1000)
 
 The family includes `primes`, `primes_each`, `next_prime`, `prev_prime`, `next_primes`, `prev_primes`, `prime`, `twin_primes`, `next_twin_prime`, `prime_cluster`, `pn_primes`, and prime-constellation helpers. Iterator forms are preferable when the result set is large and only a streaming computation is required.
 
+For simultaneous prime values of linear forms $m a_i + b_i$ over an interval $[A, B]$, Sidef 26.12 reimplements `linear_forms_primes` (aliased as `linear_forms` and `sieve_linear_forms`) with packed CRT wheels and lazy prime expansion, and adds `linear_forms_first` (aliased as `linear_forms_primes_first` and `sieve_linear_forms_first`), which returns the first matching $m$ (or `nil` if none exists in $[A, B]$):
+
+```ruby
+say linear_forms_first(100, 500, [1, 0], [1, 2])             # 101
+say linear_forms_first(100, 200, [2,-1], [4,-1], [6, -1])    # 117
+```
+
 ### 6.3 Prime-counting and prime-sum functions
 
 The prime-counting function is
@@ -549,7 +556,7 @@ say primepi(1_000_000, 2_000_000)
 say primes_sum(1_000_000)
 ```
 
-The canonical prime-sum name is `primes_sum` (aliases include `prime_sum` and `sum_primes`). Bounds are available through `primepi_lower`, `primepi_upper`, `prime_lower`, and `prime_upper`. Distinguish an exact count from a proven lower or upper bound and from an asymptotic approximation such as `li(x)`.
+The canonical prime-sum name is `primes_sum` (aliases include `prime_sum` and `sum_primes`). In Sidef 26.12, `sum_primes` automatically uses `Math::Prime::Util::GMP::primepowersum(n, k)` when available for much faster prime-power sums over ranges. Bounds are available through `primepi_lower`, `primepi_upper`, `prime_lower`, and `prime_upper`. Distinguish an exact count from a proven lower or upper bound and from an asymptotic approximation such as `li(x)`.
 
 Sidef also provides Legendre's partial sieve-counting function `legendre_phi`, prime-power counts/sums, and counts of almost-primes and selected prime families. For large-scale counting, optional external programs may be enabled (see Section 18).
 
@@ -558,7 +565,7 @@ Sidef also provides Legendre's partial sieve-counting function `legendre_phi`, p
 Sidef includes generators, counters, and predicates for many structured sets. Important examples are:
 
 - semiprimes and sphenic numbers: `semiprimes`, `semiprime`, `semiprime_count`, `sphenic`, `sphenic_count`;
-- $k$-almost-primes / omega-primes: `almost_primes`, `almost_prime_count`, `omega_primes`, `omega_prime_count`, `nth_omega_prime`, `next_omega_prime`;
+- $k$-almost-primes / omega-primes: `almost_primes`, `almost_prime_count`, `omega_primes`, `omega_prime_count`, `nth_omega_prime`, `next_omega_prime` (in Sidef 26.12, `is_almost_prime` and `is_omega_prime` use `factor_upto` and support more aggressive ECM factoring when `Num!USE_CONJECTURES` is enabled);
 - prime powers: `prime_powers`, `prime_power_count`, `nth_prime_power`, `next_prime_power`;
 - squarefree semiprimes and squarefree almost-primes;
 - Fermat pseudoprimes, strong Fermat pseudoprimes, and squarefree variants;
@@ -566,7 +573,7 @@ Sidef includes generators, counters, and predicates for many structured sets. Im
 - twin primes and prime clusters;
 - Sophie Germain, safe, sexy, balanced, emirp, Gaussian-prime, and other named prime classes.
 
-For pseudoprime work, Sidef has detectors such as `is_psp`, `is_strong_psp`, `is_euler_psp`, `is_abs_euler_psp`, `is_over_psp`, `is_underwood_psp`, `is_vpsp`, `is_super_psp`, and many Lucas/Fibonacci/Pell/Perrin variants. Generators such as `fermat_psp`, `strong_fermat_psp`, `carmichael`, `lucas_carmichael`, and their `*_each` forms should be preferred over brute-force scanning when they match the research question.
+For pseudoprime work, Sidef has detectors such as `is_psp`, `is_strong_psp`, `is_euler_psp`, `is_abs_euler_psp`, `is_over_psp`, `is_underwood_psp`, `is_vpsp`, `is_super_psp`, and many Lucas/Fibonacci/Pell/Perrin variants. Generators such as `fermat_psp`, `strong_fermat_psp`, `carmichael`, `lucas_carmichael`, and their `*_each` forms should be preferred over brute-force scanning when they match the research question (and received significant speedups in Sidef 26.12).
 
 The API includes many more named variants; consult the prime and pseudoprime headings in the `Number` POD rather than assuming every member of a family has identical arguments or return semantics.
 
@@ -884,7 +891,7 @@ The cubic modular solver has restrictions documented in the POD (in particular, 
 
 ### 9.6 Modular tetration
 
-Sidef 26.09 adds `tetration_mod(a,k,m)` (alias `tetrationmod`) for modular tetration. Tetration grows much faster than exponentiation, so this dedicated routine is preferable to constructing the integer tower and then reducing it. The precise height convention and edge cases are specified in the current POD; check them before using small heights or non-coprime bases.
+Sidef provides `tetration_mod(a,k,m)` (alias `tetrationmod`) for modular tetration. In Sidef 26.12, it uses memoization and `carmichael_lambda` (replacing `euler_phi`) to reduce recursion depth. Tetration grows much faster than exponentiation, so this dedicated routine is preferable to constructing the integer tower and then reducing it. The precise height convention and edge cases are specified in the current POD; check them before using small heights or non-coprime bases.
 
 ---
 
@@ -1015,7 +1022,7 @@ The API includes `bernoulli_numbers`, `bernoulli_polynomial`, `euler_numbers`, `
 
 ### 12.1 Continued fractions and convergents
 
-`cfrac` computes a continued-fraction expansion; `convergents` converts an expansion into its rational convergents. `rat_approx` gives a rational approximation to a real value, while `sqrt_cfrac` and the `sqrt_cfrac_period*` family expose the periodic continued fraction of a quadratic surd.
+`cfrac` computes a continued-fraction expansion; `convergents` converts an expansion into its rational convergents. `rat_approx` gives a rational approximation to a real value, while `sqrt_cfrac` and the `sqrt_cfrac_period*` family expose the periodic continued fraction of a quadratic surd. In Sidef 26.12, `as_cfrac` (for high-precision floats) and `Array.num2cfrac` are significantly faster.
 
 ```ruby
 var cf = sqrt(12).cfrac
@@ -1056,7 +1063,7 @@ Its square $3+2\sqrt{2}$ has norm $+1$. The corresponding sequence of powers alt
 
 ### 12.3 Thue equations: know the bound
 
-Sidef 26.09 adds `solve_thue(D,k,N=1,bound=10^6,first_only=false)` for the binomial equation
+Sidef provides `solve_thue(D,k,N=1,bound=10^6,first_only=false)` for the binomial equation
 
 $$
 x^k-Dy^k=N,\qquad 1\le y\le \text{bound}.
@@ -1071,16 +1078,17 @@ This is a **bounded search**: for each $y$ it tests whether $Dy^k+N$ is a perfec
 
 ### 12.4 Sums of squares, cubes, and quadratic forms
 
-Sidef includes direct solvers for common representation problems:
+Sidef includes direct solvers and counters for common representation problems:
 
 ```ruby
 say sum_of_squares(99025)
 say sum_of_cubes(1729)
+say squares_r(2**32 + 1, 5)              # number of ways to write n as a sum of 5 squares
 say solve_quadratic_form(13, 97)         # x^2 + 13*y^2 = 97
 say primitive_pythagorean_triples(100)
 ```
 
-`sum_of_squares(n)` returns representations $n=x^2+y^2$ under a fixed nonnegative ordering convention. `sum_of_cubes(n)` returns integer pairs solving $x^3+y^3=n$. `sum_of_polygonals(n,k)` finds representations as a sum of two $k$-gonal numbers. `primitive_pythagorean_triples(limit)` generates primitive triples under the documented perimeter bound.
+`sum_of_squares(n)` returns representations $n=x^2+y^2$ under a fixed nonnegative ordering convention. `squares_r(n, k)` counts the number of representations of $n$ as a sum of $k$ squares; in Sidef 26.12, `squares_r(n, 3)` uses a generalized formula for all positive $n$ (not only squarefree values), and `squares_r(n, 5)` and `squares_r(n, 7)` are much faster (especially for small `core(n)` or when `Num!USE_PARI_GP = true`). `sum_of_cubes(n)` returns integer pairs solving $x^3+y^3=n$. `sum_of_polygonals(n,k)` finds representations as a sum of two $k$-gonal numbers. `primitive_pythagorean_triples(limit)` generates primitive triples under the documented perimeter bound.
 
 For more general forms, use `solve_binary_quadratic_form` and `solve_ternary_quadratic_form` with their documented domain restrictions. The returned list is not necessarily a list of equivalence classes of forms; it is a list of integer representations in the convention of that routine.
 
@@ -1098,9 +1106,10 @@ var g = Polynomial([1, -2, 1])       # x^2 - 2*x + 1
 var h = Polynomial(5)                # x^5
 var s = Polynomial(7 => 3, 2 => 10)  # 3*x^7 + 10*x^2
 var q = Polynomial("3*x^2 + 2*x + 1")
+var r = Polynomial.from_roots(1, 2, 3) # (x-1)*(x-2)*(x-3)
 ```
 
-The sparse key/value form is preferable when exponents are large and most coefficients are zero. Array form is concise for dense polynomials. For exact symbolic work, use exact integer or rational coefficients.
+The sparse key/value form is preferable when exponents are large and most coefficients are zero. Array form is concise for dense polynomials. In Sidef 26.12, the static class method `Polynomial.from_roots(r1, r2, ...)` builds the monic polynomial $(x-r_1)(x-r_2)\cdots(x-r_n)$ from its roots (returning the constant polynomial `1` when called with no arguments). For exact symbolic work, use exact integer or rational coefficients.
 
 ### 13.2 Arithmetic, division, and quotient rings
 
@@ -1153,7 +1162,7 @@ var (d, u, v) = f.gcdext(g)
 say (u*f + v*g == d)
 ```
 
-In Sidef 26.09, `gcdext` returns five values $(g,u,v,a_1,b_1)$; destructuring the first three is sufficient for the Bézout identity. The remaining cofactors are described in the POD.
+`gcdext` returns five values $(g,u,v,a_1,b_1)$; destructuring the first three is sufficient for the Bézout identity. The remaining cofactors are described in the POD.
 
 Other structural methods include `content`, `primitive_part`, `normalize_to_monic`, `is_monic`, `is_squarefree`, and `squarefree_part`. For a polynomial over a characteristic-zero field, square-freeness is detected by $\gcd(f,f')=1$. Over a field of positive characteristic, the derivative can vanish for nonconstant polynomials (for example $x^p$), so derivative-based checks must be interpreted in the coefficient field's characteristic.
 
@@ -1514,16 +1523,17 @@ Here `primepi(n)` is the prime-counting function, whereas `Num.pi` is the circul
 
 The von Mangoldt function and its summatory function are available as `mangoldt(n)` and `exp_mangoldt(n)` / `exp_mangoldt_sum(n)` in Sidef's naming scheme; `mertens(n)` is the Mertens summatory function for Möbius values. `liouville(n)` and `liouville_sum(n)` provide the Liouville function and its summatory counterpart. These are useful for experiments with explicit formulae and cancellation, while the precision and complexity of the requested range still matter.
 
-### 16.4 Class numbers and elliptic-curve point counts
+### 16.4 Class numbers, Cohen's $H(r,n)$, and elliptic-curve point counts
 
-Two useful arithmetic interfaces are:
+Three useful arithmetic interfaces are:
 
 ```ruby
 say hclassno(23)       # Hurwitz–Kronecker class number
+say cohen_h(2, 4)      # Cohen's H(r, n); cohen_h(1, n) == hclassno(n)
 say ellcard(1, 1, 101) # number of points on y² = x³ + x + 1 over F_101
 ```
 
-`hclassno(n)` computes the Hurwitz–Kronecker class number according to the conventions in its POD entry; it should not be casually identified with the ordinary class number of every quadratic order without checking the normalization and discriminant convention. `ellcard(A,B,p)` counts points on the short Weierstrass curve $y^2 = x^3 + Ax + B$ over the finite field of prime order $p$; ensure the curve is nonsingular and the arguments satisfy the documented assumptions.
+`hclassno(n)` computes the Hurwitz–Kronecker class number according to the conventions in its POD entry; it should not be casually identified with the ordinary class number of every quadratic order without checking the normalization and discriminant convention. Added in Sidef 26.12, `cohen_h(r,n)` generalizes `hclassno(n)` (with `cohen_h(1, n) == hclassno(n)` and $H(r,0) = \zeta(1-2r) = -B_{2r}/(2r)$) and supports a sublinear $O(\sqrt{\mathrm{rad}(n)})$ PARI/GP path when `Num!USE_PARI_GP = true`. `ellcard(A,B,p)` counts points on the short Weierstrass curve $y^2 = x^3 + Ax + B$ over the finite field of prime order $p$; ensure the curve is nonsingular and the arguments satisfy the documented assumptions.
 
 ### 16.5 Numerical versus exact work
 
@@ -1572,12 +1582,14 @@ Enumeration methods include `permutations`, `combinations`, `combinations_with_r
 
 ### 17.3 Integer partitions
 
-For partitions of an integer, Sidef provides `partition_count`, `partitions`, and `strict_partitions`. The prime-partition routines added in Sidef 26.09 are `prime_partitions` and `strict_prime_partitions`.
+For partitions of an integer, Sidef provides `partition_count`, `partitions`, and `strict_partitions`. In Sidef 26.12, `partitions` and `strict_partitions` accept an optional second array argument restricting the allowed parts. The prime-partition routines are `prime_partitions` and `strict_prime_partitions`.
 
 ```ruby
 say partition_count(50)
 say partitions(8)
 say strict_partitions(8)
+say partitions(42, [5, 7, 13])
+say strict_partitions(42, [3, 4, 6, 7, 9, 11, 13])
 say prime_partitions(20)
 say strict_prime_partitions(20)
 ```
@@ -1590,7 +1602,7 @@ Other related routines include `multiplicative_partitions(n)`, which concerns fa
 
 `frobenius_number(a,b,...)` computes the Frobenius number for a set of positive generators under its documented coprimality assumptions. For two coprime positive integers this has the closed form $ab-a-b$; for larger sets the computation is more substantial.
 
-Sidef also provides representation functions such as `sum_of_squares`, `sum_of_cubes`, `sum_of_polygonals`, and `primitive_pythagorean_triples`. See [Section 12](#12-continued-fractions-and-diophantine-equations) for quadratic-form solvers.
+Sidef also provides representation functions such as `sum_of_squares`, `squares_r`, `sum_of_cubes`, `sum_of_polygonals`, and `primitive_pythagorean_triples`. See [Section 12](#12-continued-fractions-and-diophantine-equations) for quadratic-form solvers.
 
 ---
 
@@ -1623,16 +1635,16 @@ The principal controls are class variables on `Num`:
 | `Num!PREC` | MPFR precision in bits |
 | `Num!ROUND` | MPFR rounding mode |
 | `Num!VERBOSE` | Diagnostic output from selected routines |
-| `Num!USE_YAFU` | Allow YAFU for selected integer factorizations |
+| `Num!USE_YAFU` | Use YAFU for very large integer factorizations (latest `Math::Prime::Util::GMP::factor()` is faster) |
 | `Num!USE_PFGW` | Allow PFGW64 as a primality pretest |
-| `Num!USE_PARI_GP` | Use PARI/GP in methods with an implemented backend |
+| `Num!USE_PARI_GP` | Use PARI/GP in methods with an implemented backend (e.g. `cohen_h`, `squares_r`) |
 | `Num!USE_FACTORDB` | Allow FactorDB lookups where supported |
 | `Num!USE_PRIMECOUNT` | Use the external `primecount` program where supported |
 | `Num!USE_PRIMESUM` | Use the external `primesum` program where supported |
 | `Num!USE_CONJECTURES` | Enable methods explicitly marked as conjectural/conditional |
 | `Num!SPECIAL_FACTORS` | Try recognized algebraic forms during factorization |
 
-These are opt-in switches, not universal accelerators. They only affect methods that consult them, and they may introduce external dependencies, nondeterminism, or different trust assumptions. In Sidef 26.09, PARI/GP support is available for selected expensive tasks; it is not a blanket replacement of every Sidef algorithm.
+These are opt-in switches, not universal accelerators. They only affect methods that consult them, and they may introduce external dependencies, nondeterminism, or different trust assumptions. In Sidef 26.12, PARI/GP support is used for selected expensive tasks such as `cohen_h(r,n)` and `squares_r(n,k)`, while general integer factorization uses `Math::Prime::Util::GMP::factor()` instead of PARI/GP or YAFU.
 
 A scoped setting is preferable in a library function:
 
@@ -1753,7 +1765,7 @@ Where an API returns multiple roots or representations, verify each candidate by
 
 ## 20. Mathematical API index
 
-This section is an index, not a substitute for the individual POD signatures. It groups the principal mathematical routines in the Sidef 26.09 `Number` API and the related numeric classes. Methods often have standalone-function and method-call forms; aliases and overloads are documented in the relevant POD entry. A method appearing here does not imply that every argument type is accepted or that all variants share the same signature.
+This section is an index, not a substitute for the individual POD signatures. It groups the principal mathematical routines in the Sidef 26.12 `Number` API and the related numeric classes. Methods often have standalone-function and method-call forms; aliases and overloads are documented in the relevant POD entry. A method appearing here does not imply that every argument type is accepted or that all variants share the same signature.
 
 ### 20.1 Integer arithmetic, representation, conversion, and searching
 
@@ -1788,7 +1800,7 @@ This section is an index, not a substitute for the individual POD signatures. It
 | Almost-primes | `is_almost_prime`, `almost_primes`, `almost_primes_each`, `almost_prime_count`, `almost_prime_sum`, `almost_prime_divisors`, `next_almost_prime`, `prev_almost_prime`, `nth_almost_prime`, `squarefree_almost_primes`, `squarefree_almost_primes_each`, `squarefree_almost_prime_count`, `squarefree_almost_prime_sum`, `next_squarefree_almost_prime`, `prev_squarefree_almost_prime`, `nth_squarefree_almost_prime` |
 | Fixed-$\Omega$ primes | `is_omega_prime`, `omega_primes`, `omega_primes_each`, `omega_prime_count`, `omega_prime_sum`, `omega_prime_divisors`, `next_omega_prime`, `prev_omega_prime`, `nth_omega_prime` |
 | Other structured factors | `is_semiprime`, `semiprimes`, `semiprimes_each`, `semiprime`, `semiprime_count`, `semiprime_sum`, `next_semiprime`, `prev_semiprime`, `squarefree_semiprimes`, `squarefree_semiprimes_each`, `squarefree_semiprime_count`, `squarefree_semiprime_sum`, `next_squarefree_semiprime`, `prev_squarefree_semiprime`, `is_prime_power`, `prime_powers`, `prime_powers_each`, `prime_power`, `prime_power_count`, `prime_power_sum`, `next_prime_power`, `prev_prime_power`, `nth_prime_power`, `sphenic`, `sphenic_each`, `sphenic_count`, `next_sphenic`, `prev_sphenic`, `nth_sphenic` |
-| Primorials and forms | `pn_primorial`, `lnsuperprimorial`, `linear_forms_primes`, `prime_root` |
+| Primorials and forms | `pn_primorial`, `lnsuperprimorial`, `linear_forms_primes` (aliases: `linear_forms`, `sieve_linear_forms`), `linear_forms_first` (aliases: `linear_forms_primes_first`, `sieve_linear_forms_first`), `prime_root` |
 
 ### 20.3 Factorization and divisor arithmetic
 
@@ -1843,7 +1855,7 @@ Many of these methods accept a restriction parameter (for example, a smoothness 
 
 The principal sequence interfaces include:
 
-`fibonacci`, `fibonacci_inverse`, `fibmod`, `lucas`, `lucas_mod`, `lucasU`, `lucasUmod`, `lucasV`, `lucasvmod`, `lucasUVmod`, `pell`, `pell_lucas`, `solve_pell`, `jacobsthal`, `jacobsthal_lucas`, `padovan`, `padovanmod`, `perrin`, `perrinmod`, `tetranacci`, `tribonacci`, `collatz`, `catalan`, `motzkin`, `fusc`, `fibbinary`, `zeckendorf`, `polygonal`, `polygonal_inverse`, `polygonal_root`, `polygonal_root2`, `centered_polygonal`, `centered_polygonal_root`, `pyramidal`, `pyramidal_root`, `centered_pyramidal`, `centered_pyramidal_root`, `ipolygonal_root`, `ipolygonal_root2`, `is_centered_polygonal`, `is_chebyshev`, `is_fib`, `is_lucas`, `is_polygonal`, `is_polygonal2`, `is_pyramidal`, `isolve_quadratic`, `sum_of_polygonals`, `sum_of_squares`, `sum_of_cubes`, and `primitive_pythagorean_triples`.
+`fibonacci`, `fibonacci_inverse`, `fibmod`, `lucas`, `lucas_mod`, `lucasU`, `lucasUmod`, `lucasV`, `lucasvmod`, `lucasUVmod`, `pell`, `pell_lucas`, `solve_pell`, `jacobsthal`, `jacobsthal_lucas`, `padovan`, `padovanmod`, `perrin`, `perrinmod`, `tetranacci`, `tribonacci`, `collatz`, `catalan`, `motzkin`, `fusc`, `fibbinary`, `zeckendorf`, `polygonal`, `polygonal_inverse`, `polygonal_root`, `polygonal_root2`, `centered_polygonal`, `centered_polygonal_root`, `pyramidal`, `pyramidal_root`, `centered_pyramidal`, `centered_pyramidal_root`, `ipolygonal_root`, `ipolygonal_root2`, `is_centered_polygonal`, `is_chebyshev`, `is_fib`, `is_lucas`, `is_polygonal`, `is_polygonal2`, `is_pyramidal`, `isolve_quadratic`, `sum_of_polygonals`, `sum_of_squares`, `squares_r`, `sum_of_cubes`, and `primitive_pythagorean_triples`.
 
 Polynomial and classical-number sequences include:
 
@@ -1855,7 +1867,7 @@ Polynomial and classical-number sequences include:
 
 ### 20.8 Analytic and statistical functions
 
-`agm`, `ai`, `bessel_j`, `bessel_y`, `beta`, `digamma`, `gamma`, `lgamma`, `lngamma`, `erf`, `erfc`, `ei`, `eta`, `zeta`, `li`, `li2`, `lnbern`, `lambert_w`, `harm`, `harmreal`, `hclassno`, `ellcard`, `arithmetic_mean`, `geometric_mean`, `harmonic_mean`, `median`, `avg`, `variance`, and `stddev`.
+`agm`, `ai`, `bessel_j`, `bessel_y`, `beta`, `cohen_h`, `digamma`, `gamma`, `lgamma`, `lngamma`, `erf`, `erfc`, `ei`, `eta`, `zeta`, `li`, `li2`, `lnbern`, `lambert_w`, `harm`, `harmreal`, `hclassno`, `ellcard`, `arithmetic_mean`, `geometric_mean`, `harmonic_mean`, `median`, `avg`, `variance`, and `stddev`.
 
 Trigonometric/hyperbolic routines include `sin`, `cos`, `tan`, `cot`, `sec`, `csc`, `sinh`, `cosh`, `tanh`, `coth`, `sech`, `csch`, `asin`, `acos`, `atan`, `atan2`, `acot`, `asec`, `acsc`, `asinh`, `acosh`, `atanh`, `acoth`, `asech`, and `acsch`, together with `deg2rad`, `rad2deg`, and `sin_cos`.
 
@@ -1888,19 +1900,19 @@ For `PolynomialMod`, the last constructor argument may be either a polynomial mo
 
 The Sidef beginner guide covers language syntax, blocks, objects, and program structure. This document assumes that material is already familiar. For API-level detail, method signatures, return values, aliases, and edge cases, the versioned POD is authoritative.
 
-The following links target the Sidef 26.09 documentation on MetaCPAN:
+The following links target the Sidef 26.12 documentation on MetaCPAN:
 
-- [Sidef release 26.09](https://metacpan.org/release/TRIZEN/Sidef-26.09)
-- [Sidef::Types::Number::Number](https://metacpan.org/release/TRIZEN/Sidef-26.09/view/lib/Sidef/Types/Number/Number.pod)
-- [Sidef::Types::Number::Mod](https://metacpan.org/release/TRIZEN/Sidef-26.09/view/lib/Sidef/Types/Number/Mod.pod)
-- [Sidef::Types::Number::Fraction](https://metacpan.org/release/TRIZEN/Sidef-26.09/view/lib/Sidef/Types/Number/Fraction.pod)
-- [Sidef::Types::Number::Complex](https://metacpan.org/release/TRIZEN/Sidef-26.09/view/lib/Sidef/Types/Number/Complex.pod)
-- [Sidef::Types::Number::Gauss](https://metacpan.org/release/TRIZEN/Sidef-26.09/view/lib/Sidef/Types/Number/Gauss.pod)
-- [Sidef::Types::Number::Quadratic](https://metacpan.org/release/TRIZEN/Sidef-26.09/view/lib/Sidef/Types/Number/Quadratic.pod)
-- [Sidef::Types::Number::Quaternion](https://metacpan.org/release/TRIZEN/Sidef-26.09/view/lib/Sidef/Types/Number/Quaternion.pod)
-- [Sidef::Types::Number::Polynomial](https://metacpan.org/release/TRIZEN/Sidef-26.09/view/lib/Sidef/Types/Number/Polynomial.pod)
-- [Sidef::Types::Number::PolynomialMod](https://metacpan.org/release/TRIZEN/Sidef-26.09/view/lib/Sidef/Types/Number/PolynomialMod.pod)
-- [Sidef Changes](https://metacpan.org/release/TRIZEN/Sidef-26.09/changes)
+- [Sidef release 26.12](https://metacpan.org/release/TRIZEN/Sidef-26.12)
+- [Sidef::Types::Number::Number](https://metacpan.org/release/TRIZEN/Sidef-26.12/view/lib/Sidef/Types/Number/Number.pod)
+- [Sidef::Types::Number::Mod](https://metacpan.org/release/TRIZEN/Sidef-26.12/view/lib/Sidef/Types/Number/Mod.pod)
+- [Sidef::Types::Number::Fraction](https://metacpan.org/release/TRIZEN/Sidef-26.12/view/lib/Sidef/Types/Number/Fraction.pod)
+- [Sidef::Types::Number::Complex](https://metacpan.org/release/TRIZEN/Sidef-26.12/view/lib/Sidef/Types/Number/Complex.pod)
+- [Sidef::Types::Number::Gauss](https://metacpan.org/release/TRIZEN/Sidef-26.12/view/lib/Sidef/Types/Number/Gauss.pod)
+- [Sidef::Types::Number::Quadratic](https://metacpan.org/release/TRIZEN/Sidef-26.12/view/lib/Sidef/Types/Number/Quadratic.pod)
+- [Sidef::Types::Number::Quaternion](https://metacpan.org/release/TRIZEN/Sidef-26.12/view/lib/Sidef/Types/Number/Quaternion.pod)
+- [Sidef::Types::Number::Polynomial](https://metacpan.org/release/TRIZEN/Sidef-26.12/view/lib/Sidef/Types/Number/Polynomial.pod)
+- [Sidef::Types::Number::PolynomialMod](https://metacpan.org/release/TRIZEN/Sidef-26.12/view/lib/Sidef/Types/Number/PolynomialMod.pod)
+- [Sidef Changes](https://metacpan.org/release/TRIZEN/Sidef-26.12/changes)
 - [Sidef repository](https://github.com/trizen/sidef)
 
-Sidef is an evolving language. For functions added after 26.09 or behavior that differs in a development checkout, compare the installed version's POD with the version linked above. This guide describes a research-oriented workflow and the mathematical meaning of the main interfaces; it is not a guarantee that every algorithm is suitable for every input size or every proof standard.
+Sidef is an evolving language. For functions added after 26.12 or behavior that differs in a development checkout, compare the installed version's POD with the version linked above. This guide describes a research-oriented workflow and the mathematical meaning of the main interfaces; it is not a guarantee that every algorithm is suitable for every input size or every proof standard.
