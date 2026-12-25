@@ -2,7 +2,7 @@
 
 func median(c) {
     var a = c.sort{|a,b| a <=> b};
-    a[a.end/2] + a[a.len/2] / 2;
+    (a[a.end/2] + a[a.len/2]) / 2;
 }
 
 "Median: %s\n".printf(median([

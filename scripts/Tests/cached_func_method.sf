@@ -1,25 +1,23 @@
 #!/usr/bin/ruby
 
-
 func fib(n) is cached -> Num {
     n < 2 ? n : (fib(n-1) + fib(n-2));
 };
 
-say fib(120);
-
+assert_eq(fib(120), 5358359254990966640871840)
 
 class Fib {
     method nth(n) is cached -> Num {
         n < 2 ? n : (self.nth(n-1) + self.nth(n-2));
     }
     method +(n) is cached -> Num {
-        n < 2 ? n : (self+(n-1) + self+(n-2));
+        n < 2 ? n : ((self+(n-1)) + (self+(n-2)));
     }
 }
 
 var fib = Fib();
-say fib.nth(120);
-say fib+120;
+assert_eq(fib.nth(120), 5358359254990966640871840)
+assert_eq(fib+120, 5358359254990966640871840)
 
 do {
     # Tests for Block.cache and Block.uncache
@@ -90,3 +88,5 @@ do {
     f(12)
     assert_eq(arr, %n[12, 12, 12, 12])
 }
+
+say "** Test passed!"

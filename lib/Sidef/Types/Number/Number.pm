@@ -30150,25 +30150,26 @@ sub _run_special_methods {
         $bounds_hot->{$m_key} = $B;
     }
 
+    return if _collect_factors($n->trial_factor($B->{b1e5}),  $ctx);
+    return if _collect_factors($n->germain_factor,            $ctx);
+    return if _collect_factors($n->fermat_factor($B->{b1e3}), $ctx);
+    return if _collect_factors($n->pell_factor($B->{b1e2}),   $ctx);
+    return if _collect_factors($n->miller_factor($B->{two}),  $ctx);
+
     my $bits       = Math::GMPz::Rmpz_sizeinbase($z, 2);
     my $isqrt_log2 = CORE::int(CORE::sqrt($bits));
     my $b_isqrt    = $B->{mp1}->mul(_set_int($isqrt_log2));
 
-    return if _collect_factors($n->trial_factor($B->{b1e5}),      $ctx);
-    return if _collect_factors($n->germain_factor,                $ctx);
-    return if _collect_factors($n->fermat_factor($B->{b1e3}),     $ctx);
-    return if _collect_factors($n->pell_factor($B->{b1e2}),       $ctx);
-    return if _collect_factors($n->miller_factor($B->{two}),      $ctx);
     return if _collect_factors($n->dop_factor($b_isqrt),          $ctx);
     return if _collect_factors($n->phi_finder_factor($B->{b1e3}), $ctx);
     return if _collect_factors($n->cop_factor($b_isqrt),          $ctx);
     return if _collect_factors($n->holf_factor($B->{b5e3}),       $ctx);
+    return if _collect_factors($n->factor_upto($B->{b1e5}),       $ctx);
 
     if ($bits <= 1000) {
         return if _collect_factors($n->flt_factor($B->{b25}), $ctx);
+        return if _collect_factors($n->fibonacci_factor,      $ctx);
     }
-
-    return if _collect_factors($n->fibonacci_factor, $ctx);
 
     if ($bits <= 1500) {
         return if _collect_factors($n->cyclotomic_factor(),            $ctx);
