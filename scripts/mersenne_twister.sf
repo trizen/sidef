@@ -10,7 +10,7 @@ class MT19937(seed, prec = 32) {
     has a = 0x9908B0DF
     has f = 1812433253
 
-    has (u, d) = (11, 1<<prec - 1)
+    has (u, d) = (11, (1<<prec) - 1)
     has (s, b) = (7, 0x9D2C5680)
     has (t, c) = (15, 0xEFC60000)
     has (n, m) = (624, 397)

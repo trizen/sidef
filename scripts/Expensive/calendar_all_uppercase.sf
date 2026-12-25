@@ -17,7 +17,7 @@
     -> DATE { DT().("\LNEW")("\LYEAR" => YEAR, "\LMONTH" => MONTH) }
 
     WEEK_DAY = DATE().("\LDAY_OF_WEEK")
-    STR += (["  "] * WEEK_DAY-1 -> ("\LJOIN")(" "))
+    STR += (["  "] * (WEEK_DAY-1) -> ("\LJOIN")(" "))
 
     -> LAST_DAY {
         DT().("\LLAST_DAY_OF_MONTH")(
@@ -36,7 +36,7 @@
         ++WEEK_DAY
     })
     (WEEK_DAY < 8) && (STR += " ")
-    STR += (["  "] * 8-WEEK_DAY -> ("\LJOIN")(" "))
+    STR += (["  "] * (8-WEEK_DAY) -> ("\LJOIN")(" "))
     STR += "\12"
 }
 

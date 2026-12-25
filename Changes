@@ -1,5 +1,187 @@
 Revision history for Sidef
 
+26.12 2026-12-25
+
+    [BREAKING CHANGES]
+
+    - Replaced the whitespace-based operator precedence rule in the parser
+      with Ruby-like binary precedence (with `and` tighter than `or`),
+      real prefix operator precedence (e.g. -2**2 == -4), and full
+      expression parsing for say, print, and return.
+
+    - Changed precedence of :=, right-hand operand parsing for ->
+      (e.g. 43 ->+ 7*8 is 43 + (7*8)), and prefix unary ^
+      (^(10).map{.sqr} now parses as (^10).map{.sqr}).
+
+    - say, print, and prefix unary > / >> now parse their arguments as
+      statements rather than functions (say (4).sqrt now prints 2).
+      Only +(), @(), and @|() retain the previous behavior.
+
+    [ADDED]
+
+    - linear_forms_first(A,B,[a_1,b_1],...)
+                                      first m in [A,B] where all
+                                      m*a_i + b_i are prime, or nil
+      linear_forms_primes_first       alias for linear_forms_first
+      sieve_linear_forms_first        alias for linear_forms_first
+
+    - linear_forms / sieve_linear_forms
+                                      aliases for linear_forms_primes
+
+    - cohen_h(r,n)                    generalized Hurwitz class number
+
+    - Polynomial.from_roots(r1,...)   construct monic polynomial from roots
+
+    - String.smart_wrap(width=76)     minimum-raggedness DP word wrapping
+
+    - Number.partitions and strict_partitions now accept an optional array
+      of allowed parts as a second argument.
+
+    - Number.times now works without a block (e.g. 5.times.map { _ }).
+
+    - New parser syntax:
+        for (i in list) {...}
+        chained comparisons (1 < x < 10, a == b == c)
+        not x / not(x)
+        else if (c) {...}
+        unless / until blocks and statement modifiers
+        bare return
+        <<~EOT strip-indentation heredocs
+        uppercase base prefixes (0B, 0X, 0O)
+        ':' for class inheritance (class Bar : Foo () {})
+        multi-line method calls continued with '\'
+
+    - Double-quoted string interpolation now supports balanced brackets
+      and nested quoted strings.
+
+    - Sidef::Object::Class runtime module providing C3 linearization,
+      diamond inheritance, class redefinition, scoped classes inside
+      functions/loops, bare-name inherited fields, parameter defaults
+      referencing earlier parameters, and built-in class extensions
+      (closes #79).
+
+    - Major REPL (bin/sidef) reimplementation with Julia-style multi-line
+      input, persistent declarations and multi-methods, context-aware tab
+      completion, Unicode shortcuts (e.g. \pi<Tab>), auto-indentation via
+      Term::ReadLine::Gnu, and improved Windows console support.
+
+    [FUNCTIONALITY AND PERFORMANCE]
+
+    - Rewrote Sidef::Deparse::Perl (dispatch table, per-block my
+      declarations, deterministic names, constant folding, void/bool forms,
+      faster assignments, and ~60% faster calls to '!' methods).
+
+    - Refactored Sidef::Parser into smaller helpers with fast-path token
+      scanning, scoped eval state cloning, targeted error hints, -w
+      duplicate-variable warnings, and a hardened compile cache.
+
+    - Refactored Sidef::Deparse::Sidef to emit explicit parentheses around
+      operator operands and format rationals via Number(...).
+      Unparenthesized `for x in obj {...}` (and if/while) is now
+      deprecated; the deparser emits `for x in (EXPR) {...}`.
+
+    - Additional parser, Perl deparser, and generated code optimizations
+      (#143).
+
+    - Disabled both PARI/GP and YAFU factorization backends;
+      Math::Prime::Util::GMP::factor() is now used directly as it is
+      consistently faster.
+
+    - Heavily refactored and tuned factor_upto (lowered Rho limits, 2-pass
+      ECM schedule, tier-gated Pollard p-1, monotonic ECM table, improved
+      SIQS dispatch, and O(1) prime/semiprime proofs).
+
+    - Optimized and bound-cached special_factor / special_factors (2-3x
+      faster, two-generation LRU caches, base-36 keys).
+
+    - Reimplemented linear_forms_primes with packed 64-bit CRT wheels,
+      lazy prime expansion, cached scanner closures, lower memory usage,
+      and 32-bit Perl/GMP compatibility.
+
+    - Optimized specialized factoring methods: cyclotomic_factor,
+      cop_factor, dop_factor, fermat_factor (mod-120 QR wheel),
+      chebyshev_factor (Stage 2 BSGS and lucasvmod), phi_finder_factor
+      (BSGS), fibonacci_factor, flt_factor, mbe_factor, miller_factor,
+      and lucas_factor.
+
+    - Refactored and optimized is_almost_prime and is_omega_prime (better
+      pruning, factor_upto delegation, and more aggressive ECM when
+      Num!USE_CONJECTURES=true).
+
+    - Unified and optimized is_carmichael, is_absolute_euler_psp, and
+      is_lucas_carmichael; simplified is_imprimitive_carmichael.
+
+    - Much faster generation of Carmichael, Lucas-Carmichael, and
+      regular/strong (including squarefree) Fermat pseudoprimes.
+
+    - Number.sum_primes now uses Math::Prime::Util::GMP::primepowersum
+      when available (~10x faster); tuned prime_sum for small ranges and
+      prime_count(a,b) range stepping.
+
+    - Much faster squares_r(n,3), squares_r(n,5), and squares_r(n,7)
+      (generalized formulas and cohen_h, with optional PARI/GP
+      acceleration for cohen_h, squares_r(n,3), and squares_r(n,7)).
+
+    - Generalized subquadratic digits(n,b) for arbitrarily large bases and
+      removed the quadratic fallback.
+
+    - Faster tetrationmod (memoized, using carmichael_lambda), as_cfrac,
+      cfrac2num, solve_pell, and omega_prime_count; reduced GMPz
+      allocations in squarefree_almost_prime_{count,sum}.
+
+    [FIXES]
+
+    - Fixed cohen_h(r,0) to return zeta(1-2r) = -B_{2r}/(2r).
+
+    - Fixed Sys.read() and read(Type) when stdin is a pipe.
+
+    - Fixed minor issues in Object.kind_of, return void handling, and
+      Deparse::Sidef handling of incomplete for(;;) loops.
+
+    - Fixed REPL history variables (#1, etc.) passed to functions, removed
+      buggy INT signal handling, fixed a Unicode completion issue, and
+      added a Term::ReadLine::readline::get_window_size Windows workaround.
+
+    - Added utf8::upgrade($code) before Perl eval for non-ASCII
+      identifiers and resolved several warnings under `perl -W`.
+
+    - Fixed parser hint for ?? (now suggests \\) and rejected bare 0x/0b
+      literals as syntax errors.
+
+    - Fixed linear_forms_primes edge cases (500 threshold, off-by-one,
+      64-bit and Windows 32-bit GMP ULONG_MAX overflows, unbounded CRT
+      memory, degenerate forms, and non-positive checks).
+
+    - Fixed prime_count(a,b) tuning hang for large nearby checkpoints.
+
+    - Fixed duplicate-counting, false-negative, leak, and edge-case bugs
+      across is_omega_prime, is_almost_prime, is_carmichael,
+      is_absolute_euler_psp, factor_upto, special_factors,
+      cyclotomic_factor, cop_factor, dop_factor, fermat_factor,
+      phi_finder_factor, mbe_factor, and flt_factor.
+
+    - Used explicit refaddr() for object-identity checks and added C3 MRO
+      (with DFS fallback) in Sidef::Object::Class::extend().
+
+    [DOCUMENTATION]
+
+    - Added NUMBER_THEORY_INTRODUCTION.md and fixed formulas/examples.
+
+    - Updated SIDEF_BEGINNER_GUIDE.md for the new operator precedence,
+      range-level @ / @| precedence, parser updates, and in-depth REPL
+      documentation (#140, #141, #144).
+
+    - Rewrote lib/Sidef/Deparse/Perl.pod and updated Parser.pod,
+      Sidef.pod, NUMBER_THEORY_CHEATSHEET.md, and SIDEF_ADVANCED_GUIDE.md.
+
+    [OTHER]
+
+    - Expanded the test suite (including t/deparse_sidef.t, class runtime
+      tests, and additional scripts under scripts/Tests/).
+
+    - Updated bundled Sidef scripts for the new operator precedence rules
+      and non-deprecated loop syntax.
+
 26.09 2026-09-09
 
     [ADDED]
