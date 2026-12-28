@@ -10,6 +10,9 @@ assert_eq(binomialmod(10, 8, 24), 21);
 
 assert_eq(binomialmod(100, 42, -127), binomial(100, 42) % -127);
 
+assert_eq(binomialmod(8589934732,4294966074,7339040224), 3700021984)
+assert_eq(binomialmod(8589934931,4294966249,10510100501), 3010535583)
+
 assert_eq(binomialmod(12,    5,   100000),     792);
 assert_eq(binomialmod(16,    4,   100000),     1820);
 assert_eq(binomialmod(100,   50,  139),        71);

@@ -17827,7 +17827,8 @@ sub _modular_binomial {
 
         # Kummer carry counts via single-pass fdiv_qr
         my $p_z = Math::GMPz::Rmpz_init_set_str($p, 10);
-        my (@e, $carry) = ((), 0);
+        my @e;
+        my $carry = 0;
         Math::GMPz::Rmpz_set($tn, $n);
         Math::GMPz::Rmpz_set($tk, $k);
 
