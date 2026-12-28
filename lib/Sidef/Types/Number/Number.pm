@@ -17271,201 +17271,334 @@ sub eulerian_number {
 
 *eulerian = \&eulerian_number;
 
-# Multiply two polynomials modulo p^e, truncating safely to degree e-1
+# Truncated polynomial multiplication modulo pk, degree < e
 sub _poly_mul {
-    my ($A, $B, $pk, $e) = @_;
+    my ($A, $B, $pk, $e, $fast) = @_;
     my @C = (0) x $e;
-    for my $i (0 .. $e - 1) {
-        next unless $A->[$i];
-        for my $j (0 .. $e - $i - 1) {
-            next unless $B->[$j];
-            $C[$i + $j] =
-              (HAS_PRIME_UTIL and $pk < ULONG_MAX)
-              ? Math::Prime::Util::muladdmod($A->[$i], $B->[$j], $C[$i + $j], $pk)
-              : Math::Prime::Util::GMP::muladdmod($A->[$i], $B->[$j], $C[$i + $j], $pk);
+    if ($fast) {
+        for my $i (0 .. $e - 1) {
+            next unless (my $ai = $A->[$i]);
+            for my $j (0 .. $e - $i - 1) {
+                next unless (my $bj = $B->[$j]);
+                $C[$i + $j] = Math::Prime::Util::muladdmod($ai, $bj, $C[$i + $j], $pk);
+            }
+        }
+    }
+    else {
+        for my $i (0 .. $e - 1) {
+            next unless (my $ai = $A->[$i]);
+            for my $j (0 .. $e - $i - 1) {
+                next unless (my $bj = $B->[$j]);
+                $C[$i + $j] = Math::Prime::Util::GMP::muladdmod($ai, $bj, $C[$i + $j], $pk);
+            }
         }
     }
     return \@C;
 }
 
-# Shift a polynomial B(x) = A(x + h) modulo p^e
+# In-place Horner Taylor shift: B(y) = A(y + h) mod pk, degree < e
 sub _poly_shift {
-    my ($A, $h_str, $pk, $e) = @_;
-    my @B = (0) x $e;
-    for my $j (0 .. $e - 1) {
-        next unless $A->[$j];
-        my $h_pow = 1;
-        for (my $m = $j ; $m >= 0 ; --$m) {
-            my $bin =
-              HAS_PRIME_UTIL
-              ? Math::Prime::Util::binomial($j, $m)
-              : Math::Prime::Util::GMP::binomial($j, $m);
-            my $term =
-              (HAS_PRIME_UTIL and $pk < ULONG_MAX)
-              ? Math::Prime::Util::mulmod($bin, $h_pow, $pk)
-              : Math::Prime::Util::GMP::mulmod($bin, $h_pow, $pk);
-            $B[$m] =
-              (HAS_PRIME_UTIL and $pk < ULONG_MAX)
-              ? Math::Prime::Util::muladdmod($term, $A->[$j], $B[$m], $pk)
-              : Math::Prime::Util::GMP::muladdmod($term, $A->[$j], $B[$m], $pk);
-
-            if ($m > 0) {
-                $h_pow =
-                  (HAS_PRIME_UTIL and $pk < ULONG_MAX)
-                  ? Math::Prime::Util::mulmod($h_pow, $h_str, $pk)
-                  : Math::Prime::Util::GMP::mulmod($h_pow, $h_str, $pk);
+    my ($A, $h, $pk, $e, $fast) = @_;
+    my @B = @$A;
+    return \@B if !$h || $e <= 1;
+    if ($fast) {
+        for my $i (0 .. $e - 2) {
+            for (my $j = $e - 2 ; $j >= $i ; --$j) {
+                $B[$j] = Math::Prime::Util::muladdmod($B[$j + 1], $h, $B[$j], $pk) if $B[$j + 1];
+            }
+        }
+    }
+    else {
+        for my $i (0 .. $e - 2) {
+            for (my $j = $e - 2 ; $j >= $i ; --$j) {
+                $B[$j] = Math::Prime::Util::GMP::muladdmod($B[$j + 1], $h, $B[$j], $pk) if $B[$j + 1];
             }
         }
     }
     return \@B;
 }
 
-# Divide and conquer recursive evaluation of P(x, q)
-sub _build_polynomial {
-    my ($q_str, $poly, $pk, $e) = @_;
-
-    if ($q_str eq "0") {
-        my @res = (0) x $e;
-        $res[0] = 1;
-        return \@res;
+sub _poly_eval {
+    my ($A, $y, $pk, $fast) = @_;
+    return $A->[0] unless $y;
+    my $res = 0;
+    if ($fast) {
+        for (my $i = $#$A ; $i >= 0 ; --$i) {
+            $res = Math::Prime::Util::muladdmod($res, $y, $A->[$i], $pk);
+        }
     }
-    if ($q_str eq "1") {
-        return $poly;
+    else {
+        for (my $i = $#$A ; $i >= 0 ; --$i) {
+            $res = Math::Prime::Util::GMP::muladdmod($res, $y, $A->[$i], $pk);
+        }
     }
-
-    my $h_str = Math::Prime::Util::GMP::rshiftint($q_str, 1);    # floor(q/2)
-
-    my $P_h         = __SUB__->($h_str, $poly, $pk, $e);
-    my $P_h_shifted = _poly_shift($P_h, $h_str, $pk, $e);
-    my $P_2h        = _poly_mul($P_h, $P_h_shifted, $pk, $e);
-
-    if (Math::Prime::Util::GMP::modint($q_str, 2) == 1) {
-        my $two_h_str    = Math::Prime::Util::GMP::lshiftint($h_str, 1);
-        my $poly_shifted = _poly_shift($poly, $two_h_str, $pk, $e);
-        return _poly_mul($P_2h, $poly_shifted, $pk, $e);
-    }
-
-    return $P_2h;
+    return $res;
 }
 
-sub _factorial_without_prime_pe {
-    my ($n, $p, $e, $pk) = @_;
+# Q(y) such that Q(p*x) = prod_{j=1}^{p-1} (p*x + j) mod p^e (e >= 2)
+sub _base_poly_pe {
+    my ($p, $e, $pk, $fast) = @_;
 
-    if (Math::Prime::Util::GMP::cmpint($p, $n) > 0) {
-        return (
-                (HAS_PRIME_UTIL and $pk < ULONG_MAX)
-                ? Math::Prime::Util::factorialmod($n, $pk)
-                : Math::Prime::Util::GMP::factorialmod($n, $pk)
-               );
-    }
+    return [1, 1, (0) x ($e - 2)] if $p == 2;
 
+    my $mulmod    = $fast ? \&Math::Prime::Util::mulmod    : \&Math::Prime::Util::GMP::mulmod;
+    my $muladdmod = $fast ? \&Math::Prime::Util::muladdmod : \&Math::Prime::Util::GMP::muladdmod;
+    my $addmod    = $fast ? \&Math::Prime::Util::addmod    : \&Math::Prime::Util::GMP::addmod;
+    my $invmod    = $fast ? \&Math::Prime::Util::invmod    : \&Math::Prime::Util::GMP::invmod;
+
+    # Odd p: 2^(p-1) * prod_{j=1}^{p-1} (y + j) = prod_{odd t=1}^{p-2} (z^2 - t^2), z = 2y + p
+    my $d    = ($e - 1) >> 1;
     my $fact = 1;
-    my @c    = (1, (0) x ($e - 1));
+    my @c    = (1, (0) x $d);
 
-    for my $j (1 .. $p - 1) {
+    for (my $t = 1 ; $t < $p ; $t += 2) {
+        my $t2     = $mulmod->($t, $t, $pk);
+        my $neg_t2 = Math::Prime::Util::GMP::subint($pk, $t2);
+        $fact = $mulmod->($fact, $neg_t2, $pk);
 
-        $fact = Math::Prime::Util::GMP::mulmod($fact, $j, $pk);
-        my $inv = Math::Prime::Util::GMP::invmod($j, $pk);
-
-        for (my $k = $e - 1 ; $k >= 1 ; --$k) {
-            if ($c[$k - 1]) {
-                $c[$k] = Math::Prime::Util::GMP::muladdmod($c[$k - 1], $inv, $c[$k], $pk);
+        if ($d > 0) {
+            my $inv = $invmod->($neg_t2, $pk);
+            for (my $k = $d ; $k >= 1 ; --$k) {
+                $c[$k] = $muladdmod->($c[$k - 1], $inv, $c[$k], $pk) if $c[$k - 1];
             }
         }
     }
 
-    my @poly;
-    my $p_pow = 1;
-    for my $k (0 .. $e - 1) {
-        my $coeff = Math::Prime::Util::GMP::mulmod($c[$k], $fact, $pk);
-        push @poly, Math::Prime::Util::GMP::mulmod($coeff, $p_pow, $pk);
-        $p_pow = Math::Prime::Util::GMP::mulmod($p_pow, $p, $pk);
-    }
+    my $pow2 = Math::Prime::Util::GMP::powmod(2, Math::Prime::Util::GMP::subint($p, 1), $pk);
+    $fact = $mulmod->($fact, $invmod->($pow2, $pk), $pk);
+    $_    = $mulmod->($_,    $fact,                 $pk) for @c;
 
-    my $q = Math::Prime::Util::GMP::divint($n, $p);
-    my $r = Math::Prime::Util::GMP::modint($n, $p);
+    return [$c[0], 0] if $d == 0;
 
-    my $P_q = _build_polynomial($q, \@poly, $pk, $e);
-    my $res = $P_q->[0];
+    # Substitute w = z^2 = p^2 + 4py + 4y^2 mod pk via Horner's method
+    my @W = ($mulmod->($p, $p, $pk), $mulmod->(4, $p, $pk), 4);
+    my @Q = ($c[$d], (0) x ($e - 1));
 
-    my $pq = Math::Prime::Util::GMP::mulint($q, $p);
-    if ($r > 0) {
-        for my $j (1 .. $r) {
-            $res =
-              (HAS_PRIME_UTIL and $pk < ULONG_MAX)
-              ? Math::Prime::Util::mulmod($res, Math::Prime::Util::addint($pq, $j), $pk)
-              : Math::Prime::Util::GMP::mulmod($res, Math::Prime::Util::GMP::addint($pq, $j), $pk);
+    for (my $k = $d - 1 ; $k >= 0 ; --$k) {
+        my @next = (0) x $e;
+        for my $i (0 .. $e - 1) {
+            next unless (my $qi = $Q[$i]);
+            for my $j (0 .. 2) {
+                last if $i + $j >= $e;
+                $next[$i + $j] = $muladdmod->($qi, $W[$j], $next[$i + $j], $pk);
+            }
         }
+        $next[0] = $addmod->($next[0], $c[$k], $pk);
+        @Q = @next;
     }
 
-    return $res;
+    return \@Q;
 }
 
-sub _factorial_without_prime {
-    my ($n, $p, $e, $pk, $from, $res) = @_;
+# Iterative MSB-to-LSB: P_q(y) = prod_{i=0}^{q-1} poly(y + p*i) mod pk
+sub _build_block_poly {
+    my ($q, $poly, $p, $pk, $e, $fast) = @_;
 
-    return 1 if (Math::Prime::Util::GMP::cmpint($n, 1) <= 0);
+    return [1, (0) x ($e - 1)] if Math::Prime::Util::GMP::cmpint($q, 0) == 0;
+    return $poly               if Math::Prime::Util::GMP::cmpint($q, 1) == 0;
 
-    if (Math::Prime::Util::GMP::cmpint($p, $n) > 0) {
-        return (
-                (HAS_PRIME_UTIL and $pk < ULONG_MAX)
-                ? Math::Prime::Util::factorialmod($n, $pk)
-                : Math::Prime::Util::GMP::factorialmod($n, $pk)
-               );
+    state $q_z = Math::GMPz::Rmpz_init_nobless();
+    Math::GMPz::Rmpz_set_str($q_z, $q, 10);
+    my $bits = Math::GMPz::Rmpz_get_str($q_z, 2);
+
+    my $P    = $poly;
+    my $span = 1;
+
+    for my $pos (1 .. CORE::length($bits) - 1) {
+        my $shift =
+          $fast
+          ? Math::Prime::Util::mulmod($span, $p, $pk)
+          : Math::Prime::Util::GMP::mulmod($span, $p, $pk);
+        $P    = _poly_mul($P, _poly_shift($P, $shift, $pk, $e, $fast), $pk, $e, $fast);
+        $span = Math::Prime::Util::GMP::lshiftint($span, 1);
+
+        if (substr($bits, $pos, 1) eq '1') {
+            $shift =
+              $fast
+              ? Math::Prime::Util::mulmod($span, $p, $pk)
+              : Math::Prime::Util::GMP::mulmod($span, $p, $pk);
+            $P    = _poly_mul($P, _poly_shift($poly, $shift, $pk, $e, $fast), $pk, $e, $fast);
+            $span = Math::Prime::Util::GMP::addint($span, 1);
+        }
     }
 
-    if (Math::Prime::Util::GMP::cmpint($$from, $n) == 0) {
-        return $$res;
+    return $P;
+}
+
+# Evaluate prod_m (m!_p)^(exp->{m}) mod p^rq
+sub _binom_pe_granville {
+    my ($p, $rq, $prq, $exp) = @_;
+
+    my @sorted = sort { Math::Prime::Util::GMP::cmpint($a, $b) } grep { $exp->{$_} } keys %$exp;
+    return 1 unless @sorted;
+
+    my $fast     = HAS_PRIME_UTIL && Math::Prime::Util::GMP::cmpint($prq, ULONG_MAX) < 0;
+    my $use_uv_p = HAS_PRIME_UTIL && Math::Prime::Util::GMP::cmpint($p, (~0 >> 1)) < 0;
+
+    my $mulmod  = $fast ? \&Math::Prime::Util::mulmod       : \&Math::Prime::Util::GMP::mulmod;
+    my $addmod  = $fast ? \&Math::Prime::Util::addmod       : \&Math::Prime::Util::GMP::addmod;
+    my $factmod = $fast ? \&Math::Prime::Util::factorialmod : \&Math::Prime::Util::GMP::factorialmod;
+
+    my ($num, $den) = (1, 1);
+
+    # Case rq = 1: Wilson's theorem (m!_p = (-1)^q * r! mod p)
+    if ($rq == 1) {
+        my $neg = 0;
+        my %rfac;
+        for my $m (@sorted) {
+            my $w = $exp->{$m};
+            my $q = Math::Prime::Util::GMP::divint($m, $p);
+            my $r = Math::Prime::Util::GMP::modint($m, $p);
+            $neg ^= 1 if ($w & 1) && (Math::Prime::Util::GMP::modint($q, 2) == 1);
+            my $rf = ($rfac{$r} //= $factmod->($r, $prq));
+            my $aw = CORE::abs($w);
+            $rf = Math::Prime::Util::GMP::powmod($rf, $aw, $prq) if $aw > 1;
+            if   ($w > 0) { $num = $mulmod->($num, $rf, $prq) }
+            else          { $den = $mulmod->($den, $rf, $prq) }
+        }
+        my $v = $den eq '1' ? $num : Math::Prime::Util::GMP::divmod($num, $den, $prq);
+        return ($neg && $v) ? Math::Prime::Util::GMP::subint($prq, $v) : $v;
     }
 
-    if (Math::Prime::Util::GMP::cmpint($$from, $n) > 0) {
-        $$from = 0;
-        $$res  = 1;
-    }
+    my $pm1    = Math::Prime::Util::GMP::subint($p, 1);
+    my $r_half = Math::Prime::Util::GMP::rshiftint($pm1, 1);
 
-    my $q2_pk = Math::Prime::Util::GMP::mulint($p, $p);
-    if ($p > 2 && Math::Prime::Util::GMP::cmpint($pk, $q2_pk) == 0) {
-        my $A = Math::Prime::Util::GMP::divint($n, $p);
-        my $B = Math::Prime::Util::GMP::modint($n, $p);
+    # Case rq = 2, odd p: collapse (1 + q_eff*p*H_r_or_s)^w_orig into 1 + p * sum(w_orig * q_eff * H)
+    if ($rq == 2 && $p > 2) {
+        my $q_exp = 0;
+        my ($S, $neg) = (0, 0);
+        my @items;
 
-        my $pm1_fact =
-          (HAS_PRIME_UTIL and $pk < ULONG_MAX)
-          ? Math::Prime::Util::factorialmod(Math::Prime::Util::subint($p, 1), $pk)
-          : Math::Prime::Util::GMP::factorialmod(Math::Prime::Util::GMP::subint($p, 1), $pk);
+        for my $m (@sorted) {
+            my $w = $exp->{$m};
+            my $q = Math::Prime::Util::GMP::divint($m, $p);
+            my $r = Math::Prime::Util::GMP::modint($m, $p);
 
-        my $b_fact =
-          (HAS_PRIME_UTIL and $pk < ULONG_MAX)
-          ? Math::Prime::Util::factorialmod($B, $pk)
-          : Math::Prime::Util::GMP::factorialmod($B, $pk);
-
-        my $Hb = 0;
-        for my $j (1 .. $B) {
-            $Hb =
-              HAS_PRIME_UTIL
-              ? Math::Prime::Util::addmod($Hb, Math::Prime::Util::invmod($j, $p), $p)
-              : Math::Prime::Util::GMP::addmod($Hb, Math::Prime::Util::GMP::invmod($j, $p), $p);
+            if (Math::Prime::Util::GMP::cmpint($r, $r_half) <= 0) {
+                push @items, [$r, $w, $w, $q];
+            }
+            else {
+                my $s = Math::Prime::Util::GMP::subint($pm1, $r);
+                $q = Math::Prime::Util::GMP::addint($q, 1);
+                $neg ^= 1 if ($w & 1) && (Math::Prime::Util::GMP::modint($s, 2) == 1);
+                push @items, [$s, -$w, $w, $q];
+            }
+            $q_exp = Math::Prime::Util::GMP::addint($q_exp, Math::Prime::Util::GMP::mulint($w, $q));
         }
 
-        my $res_q2 = Math::Prime::Util::GMP::powmod($pm1_fact, $A, $pk);
-        $res_q2 = Math::Prime::Util::GMP::mulmod($res_q2, $b_fact, $pk);
+        my ($prev_r, $rf, $H) = (0, 1, 0);
+        for my $it (sort { Math::Prime::Util::GMP::cmpint($a->[0], $b->[0]) } @items) {
+            my ($r, $w_fact, $w_orig, $q) = @$it;
+            if ($use_uv_p) {
+                for my $j ($prev_r + 1 .. $r) {
+                    $rf = $mulmod->($rf, $j, $prq);
+                    $H  = Math::Prime::Util::addmod($H, Math::Prime::Util::invmod($j, $p), $p);
+                }
+                $prev_r = $r;
+            }
+            else {
+                while (Math::Prime::Util::GMP::cmpint($prev_r, $r) < 0) {
+                    $prev_r = Math::Prime::Util::GMP::addint($prev_r, 1);
+                    $rf     = $mulmod->($rf, $prev_r, $prq);
+                    $H      = Math::Prime::Util::GMP::addmod($H, Math::Prime::Util::GMP::invmod($prev_r, $p), $p);
+                }
+            }
 
-        if ($A > 0 && $Hb > 0) {
-            my $ap   = Math::Prime::Util::GMP::mulmod($A,  $p,  $pk);
-            my $apHb = Math::Prime::Util::GMP::mulmod($ap, $Hb, $pk);
-            my $term = Math::Prime::Util::GMP::addmod(1, $apHb, $pk);
-            $res_q2 = Math::Prime::Util::GMP::mulmod($res_q2, $term, $pk);
+            my $aw = CORE::abs($w_fact);
+            my $pw = $aw > 1 ? Math::Prime::Util::GMP::powmod($rf, $aw, $prq) : $rf;
+            if   ($w_fact > 0) { $num = $mulmod->($num, $pw, $prq) }
+            else               { $den = $mulmod->($den, $pw, $prq) }
+
+            # Use original exponent $w_orig for the harmonic term sign
+            if ($H) {
+                my $q_mod = Math::Prime::Util::GMP::modint($q, $p);
+                my $term =
+                  $use_uv_p
+                  ? Math::Prime::Util::mulmod(Math::Prime::Util::mulmod($q_mod, $H, $p), $aw % $p, $p)
+                  : Math::Prime::Util::GMP::mulmod(Math::Prime::Util::GMP::mulmod($q_mod, $H, $p), Math::Prime::Util::GMP::modint($aw, $p), $p);
+                $term = Math::Prime::Util::GMP::subint($p, $term) if $w_orig < 0 && $term;
+                $S =
+                  $use_uv_p
+                  ? Math::Prime::Util::addmod($S, $term, $p)
+                  : Math::Prime::Util::GMP::addmod($S, $term, $p);
+            }
         }
 
-        $$res  = $res_q2;
-        $$from = $n;
-        return $res_q2;
+        if (Math::Prime::Util::GMP::cmpint($q_exp, 0) != 0) {
+            my $pm1_fact = $factmod->($pm1, $prq);
+            my $abs_q    = Math::Prime::Util::GMP::absint($q_exp);
+            my $pf       = Math::Prime::Util::GMP::powmod($pm1_fact, $abs_q, $prq);
+            if   (Math::Prime::Util::GMP::cmpint($q_exp, 0) > 0) { $num = $mulmod->($num, $pf, $prq) }
+            else                                                 { $den = $mulmod->($den, $pf, $prq) }
+        }
+
+        my $h_fac = $addmod->(1, $mulmod->($p, $S, $prq), $prq);
+        $num = $mulmod->($num, $h_fac, $prq);
+        my $v = $den eq '1' ? $num : Math::Prime::Util::GMP::divmod($num, $den, $prq);
+        return ($neg && $v) ? Math::Prime::Util::GMP::subint($prq, $v) : $v;
     }
 
-    my $r_pe = _factorial_without_prime_pe($n, $p, $e, $pk);
+    # General case: single base poly + incremental q-advancing + half-range remainders
+    my $poly = _base_poly_pe($p, $rq, $prq, $fast);
+    my ($cur_q, $cur_P) = (0, 1);
 
-    $$res  = $r_pe;
-    $$from = $n;
-    return $r_pe;
+    for my $m (@sorted) {
+        my $w = $exp->{$m};
+        my $q = Math::Prime::Util::GMP::divint($m, $p);
+        my $r = Math::Prime::Util::GMP::modint($m, $p);
+
+        if (Math::Prime::Util::GMP::cmpint($q, $cur_q) != 0) {
+            my $dq    = Math::Prime::Util::GMP::subint($q, $cur_q);
+            my $B     = _build_block_poly($dq, $poly, $p, $prq, $rq, $fast);
+            my $shift = $mulmod->($cur_q, $p, $prq);
+            $cur_P = $mulmod->($cur_P, _poly_eval($B, $shift, $prq, $fast), $prq);
+            $cur_q = $q;
+        }
+
+        my $pq = $mulmod->($q, $p, $prq);
+        my ($tn, $td) = ($cur_P, 1);
+
+        if (Math::Prime::Util::GMP::cmpint($r, $r_half) <= 0) {
+            my $tail = 1;
+            if ($use_uv_p) {
+                for my $j (1 .. $r) {
+                    $tail = $mulmod->($tail, $addmod->($pq, $j, $prq), $prq);
+                }
+            }
+            else {
+                for (my $j = 1 ; Math::Prime::Util::GMP::cmpint($j, $r) <= 0 ; $j = Math::Prime::Util::GMP::addint($j, 1)) {
+                    $tail = $mulmod->($tail, $addmod->($pq, $j, $prq), $prq);
+                }
+            }
+            $tn = $mulmod->($tn, $tail, $prq);
+        }
+        else {
+            $tn = $mulmod->($tn, _poly_eval($poly, $pq, $prq, $fast), $prq);
+            my $comp = 1;
+            if ($use_uv_p) {
+                for my $j ($r + 1 .. $p - 1) {
+                    $comp = $mulmod->($comp, $addmod->($pq, $j, $prq), $prq);
+                }
+            }
+            else {
+                for (my $j = Math::Prime::Util::GMP::addint($r, 1) ; Math::Prime::Util::GMP::cmpint($j, $p) < 0 ; $j = Math::Prime::Util::GMP::addint($j, 1)) {
+                    $comp = $mulmod->($comp, $addmod->($pq, $j, $prq), $prq);
+                }
+            }
+            $td = $comp;
+        }
+
+        ($tn, $td) = ($td, $tn) if $w < 0;
+        my $aw = CORE::abs($w);
+        if ($aw > 1) {
+            $tn = Math::Prime::Util::GMP::powmod($tn, $aw, $prq);
+            $td = Math::Prime::Util::GMP::powmod($td, $aw, $prq);
+        }
+        $num = $mulmod->($num, $tn, $prq);
+        $den = $mulmod->($den, $td, $prq);
+    }
+
+    return $den eq '1' ? $num : Math::Prime::Util::GMP::divmod($num, $den, $prq);
 }
 
 sub _small_k_binomialmod {
@@ -17473,16 +17606,17 @@ sub _small_k_binomialmod {
 
     $n_val = Math::GMPz::Rmpz_init_set_str($n_val, 10) if !ref($n_val);
     $m_val = Math::GMPz::Rmpz_init_set_str($m_val, 10) if !ref($m_val);
+    $k_val = Math::GMPz::Rmpz_get_ui($k_val) if ref($k_val);
 
-    if (HAS_PRIME_UTIL and Math::GMPz::Rmpz_fits_ulong_p($n_val) and Math::GMPz::Rmpz_cmpabs_ui($m_val, 1e7) <= 0) {
+    if (HAS_PRIME_UTIL && Math::GMPz::Rmpz_fits_ulong_p($n_val) && Math::GMPz::Rmpz_cmp_ui($m_val, 1e7) <= 0) {
         return Math::Prime::Util::binomialmod($n_val, $k_val, $m_val);
     }
 
-    if (!$p and (my $exp = Math::Prime::Util::GMP::is_prime_power($m_val))) {
+    if (!$p && (my $exp = Math::Prime::Util::GMP::is_prime_power($m_val))) {
         $p = Math::Prime::Util::GMP::rootint($m_val, $exp);
     }
 
-    if (!$p or $k_val <= 1e4) {
+    if (!$p || ($k_val <= 1e4 && Math::GMPz::Rmpz_sizeinbase($n_val, 2) * $k_val <= 2_000_000)) {
         my $bin = Math::GMPz::Rmpz_init();
         if (Math::GMPz::Rmpz_cmp_ui($n_val, 1e5) <= 0) {
             Math::GMPz::Rmpz_bin_uiui($bin, Math::GMPz::Rmpz_get_ui($n_val), $k_val);
@@ -17494,47 +17628,53 @@ sub _small_k_binomialmod {
         return $bin;
     }
 
-    my $v = 0;
     state $num_mult = Math::GMPz::Rmpz_init_nobless();
     state $den_mult = Math::GMPz::Rmpz_init_nobless();
     state $temp     = Math::GMPz::Rmpz_init_nobless();
     state $nmi      = Math::GMPz::Rmpz_init_nobless();
     state $p_z      = Math::GMPz::Rmpz_init_nobless();
 
+    my $v      = 0;
+    my $p_uv   = Math::Prime::Util::GMP::cmpint($p, ULONG_MAX) <= 0;
+    my $p_le_k = Math::Prime::Util::GMP::cmpint($p, $k_val) <= 0;
+
     Math::GMPz::Rmpz_set_ui($num_mult, 1);
     Math::GMPz::Rmpz_set_ui($den_mult, 1);
-    Math::GMPz::Rmpz_set_ui($p_z,      $p);
-
     Math::GMPz::Rmpz_set($nmi, $n_val);
+    if ($p_uv) { Math::GMPz::Rmpz_set_ui($p_z, $p) }
+    else       { Math::GMPz::Rmpz_set_str($p_z, "$p", 10) }
 
     for my $i (0 .. $k_val - 1) {
+        my $div =
+          $p_uv
+          ? Math::GMPz::Rmpz_divisible_ui_p($nmi, $p)
+          : Math::GMPz::Rmpz_divisible_p($nmi, $p_z);
 
-        if (Math::GMPz::Rmpz_divisible_ui_p($nmi, $p)) {
+        if ($div) {
             $v += Math::GMPz::Rmpz_remove($temp, $nmi, $p_z);
             Math::GMPz::Rmpz_mul($num_mult, $num_mult, $temp);
         }
         else {
             Math::GMPz::Rmpz_mul($num_mult, $num_mult, $nmi);
         }
-
         Math::GMPz::Rmpz_mod($num_mult, $num_mult, $m_val);
 
         my $den = $i + 1;
-        while ($den % $p == 0) {
-            $den =
-              HAS_PRIME_UTIL
-              ? Math::Prime::Util::divint($den, $p)
-              : Math::Prime::Util::GMP::divint($den, $p);
-            $v -= 1;
+        if ($p_le_k) {
+            while ($den % $p == 0) {
+                $den =
+                  HAS_PRIME_UTIL
+                  ? Math::Prime::Util::divint($den, $p)
+                  : Math::Prime::Util::GMP::divint($den, $p);
+                --$v;
+            }
         }
-
         Math::GMPz::Rmpz_mul_ui($den_mult, $den_mult, $den);
         Math::GMPz::Rmpz_mod($den_mult, $den_mult, $m_val);
         Math::GMPz::Rmpz_sub_ui($nmi, $nmi, 1);
     }
 
     Math::GMPz::Rmpz_invert($temp, $den_mult, $m_val);
-
     my $ans = Math::GMPz::Rmpz_init();
     Math::GMPz::Rmpz_mul($ans, $num_mult, $temp);
     Math::GMPz::Rmpz_mod($ans, $ans, $m_val);
@@ -17551,63 +17691,69 @@ sub _small_k_binomialmod {
 sub _is_small_k_binomialmod {
     my ($n, $k, $m) = @_;
 
-    $n >= 1e6 or return;
+    Math::Prime::Util::GMP::cmpint($n, '1000000') >= 0 or return;
 
-    if ($m >= 1e7 and $n >= 1e7 and $k <= 1e6) {
+    if (   Math::Prime::Util::GMP::cmpint($m, '10000000') >= 0
+        && Math::Prime::Util::GMP::cmpint($n, '10000000') >= 0
+        && Math::Prime::Util::GMP::cmpint($k, '1000000') <= 0) {
         return 1;
     }
 
     my $new_k = Math::Prime::Util::GMP::subint($n, $k);
-
-    if ($new_k > 0 and $new_k < $k) {
+    if (   Math::Prime::Util::GMP::cmpint($new_k, 0) > 0
+        && Math::Prime::Util::GMP::cmpint($new_k, $k) < 0) {
         $k = $new_k;
     }
 
-    $k <= 1e7 or return;
+    Math::Prime::Util::GMP::cmpint($k, '10000000') <= 0 or return;
 
     my $sqrt_m   = Math::Prime::Util::GMP::sqrtint($m);
     my $m_over_n = Math::Prime::Util::GMP::divint($m, $n);
 
-    $k < $sqrt_m and $k < $m_over_n;
+    return Math::Prime::Util::GMP::cmpint($k, $sqrt_m) < 0
+      && Math::Prime::Util::GMP::cmpint($k, $m_over_n) < 0;
 }
 
 sub _lucas_theorem {    # p is prime
     my ($n, $k, $p) = @_;
 
-    my (@nd, @kd);
-    while ($k) {
-        my $np = Math::Prime::Util::GMP::modint($n, $p);
-        my $kp = Math::Prime::Util::GMP::modint($k, $p);
+    my $fast    = HAS_PRIME_UTIL && Math::Prime::Util::GMP::cmpint($p, ULONG_MAX) < 0;
+    my $mulmod  = $fast ? \&Math::Prime::Util::mulmod       : \&Math::Prime::Util::GMP::mulmod;
+    my $factmod = $fast ? \&Math::Prime::Util::factorialmod : \&Math::Prime::Util::GMP::factorialmod;
+    my $r       = 1;
 
-        if ($kp > 0) {
-            push @nd, $np;
-            push @kd, $kp;
-        }
+    my $tn = ref($n) ? do { my $t = Math::GMPz::Rmpz_init(); Math::GMPz::Rmpz_set($t, $n); $t } : Math::GMPz::Rmpz_init_set_str($n, 10);
+    my $tk = ref($k) ? do { my $t = Math::GMPz::Rmpz_init(); Math::GMPz::Rmpz_set($t, $k); $t } : Math::GMPz::Rmpz_init_set_str($k, 10);
+    my $pz = Math::GMPz::Rmpz_init_set_str($p, 10);
+    my ($np_z, $kp_z) = (Math::GMPz::Rmpz_init(), Math::GMPz::Rmpz_init());
 
-        if ($kp > $np) { return 0 }
-        $n = Math::Prime::Util::GMP::divint($n, $p);
-        $k = Math::Prime::Util::GMP::divint($k, $p);
-    }
+    while (Math::GMPz::Rmpz_sgn($tk) > 0) {
+        Math::GMPz::Rmpz_fdiv_qr($tn, $np_z, $tn, $pz);
+        Math::GMPz::Rmpz_fdiv_qr($tk, $kp_z, $tk, $pz);
 
-    my $r = 1;
-    foreach my $i (0 .. $#nd) {
-        my $np = $nd[$i];
-        my $kp = $kd[$i];
+        my $cmp = Math::GMPz::Rmpz_cmp($kp_z, $np_z);
+        return 0 if $cmp > 0;
+        next     if $cmp == 0 || Math::GMPz::Rmpz_sgn($kp_z) == 0;
+
+        my $np = Math::GMPz::Rmpz_get_str($np_z, 10);
+        my $kp = Math::GMPz::Rmpz_get_str($kp_z, 10);
         my $rp = Math::Prime::Util::GMP::subint($np, $kp);
+        ($kp, $rp) = ($rp, $kp) if Math::Prime::Util::GMP::cmpint($rp, $kp) < 0;
 
-        if (_is_small_k_binomialmod($np, $kp, $p)) {
-            my $bin = _small_k_binomialmod($np, $kp, $p, $p);
-            $r = Math::Prime::Util::GMP::mulmod($r, $bin, $p);
+        my $term;
+        if ($kp eq '1') {
+            $term = $np;
+        }
+        elsif (_is_small_k_binomialmod($np, $kp, $p)) {
+            $term = _small_k_binomialmod($np, $kp, $p, $p);
         }
         else {
-            my $x = Math::Prime::Util::GMP::factorialmod($np, $p);
-            my $y = Math::Prime::Util::GMP::factorialmod($kp, $p);
-            my $z = Math::Prime::Util::GMP::factorialmod($rp, $p);
-
-            $y = Math::Prime::Util::GMP::mulmod($y, $z, $p);
-            $x = Math::Prime::Util::GMP::divmod($x, $y, $p) if ($y ne '1');
-            $r = Math::Prime::Util::GMP::mulmod($r, $x, $p);
+            my $x = $factmod->($np, $p);
+            my $y = $mulmod->($factmod->($kp, $p), $factmod->($rp, $p), $p);
+            $term = $y eq '1' ? $x : Math::Prime::Util::GMP::divmod($x, $y, $p);
         }
+
+        $r = $mulmod->($r, $term, $p);
     }
 
     return $r;
@@ -17616,57 +17762,54 @@ sub _lucas_theorem {    # p is prime
 sub _modular_binomial {
     my ($n, $k, $m) = @_;
 
-    # Translation of binomod.gp v1.5 by Max Alekseyev, with some extra optimizations.
+    my $abs_m = Math::GMPz::Rmpz_init();
+    Math::GMPz::Rmpz_abs($abs_m, $m);
 
-    if (Math::GMPz::Rmpz_cmp_ui($m, 1) == 0) {
-        return 0;
-    }
-
-    if (Math::GMPz::Rmpz_sgn($k) < 0) {
-        $k = $n - $k;
-    }
+    return 0 if Math::GMPz::Rmpz_cmp_ui($abs_m, 1) == 0;
 
     if (Math::GMPz::Rmpz_sgn($k) < 0) {
-        return 0;
+        my $nk = Math::GMPz::Rmpz_init();
+        Math::GMPz::Rmpz_sub($nk, $n, $k);
+        $k = $nk;
+        return 0 if Math::GMPz::Rmpz_sgn($k) < 0;
     }
 
     if (Math::GMPz::Rmpz_sgn($n) < 0) {
-        my $x = Math::GMPz::Rmpz_even_p($k) ? 1 : -1;
-        $x = Math::Prime::Util::GMP::mulint($x, __SUB__->(-$n + $k - 1, $k, $m));
-        return $x;
+        my $nn = Math::GMPz::Rmpz_init();
+        Math::GMPz::Rmpz_sub($nn, $k, $n);
+        Math::GMPz::Rmpz_sub_ui($nn, $nn, 1);
+        my $x = __SUB__->($nn, $k, $abs_m);
+        return (Math::GMPz::Rmpz_even_p($k) || !$x) ? $x : Math::Prime::Util::GMP::subint($abs_m, $x);
     }
 
-    if (Math::GMPz::Rmpz_cmp($k, $n) > 0) {
-        return 0;
+    return 0 if Math::GMPz::Rmpz_cmp($k, $n) > 0;
+    return 1 if Math::GMPz::Rmpz_sgn($k) == 0 || Math::GMPz::Rmpz_cmp($k, $n) == 0;
+
+    my $nk = Math::GMPz::Rmpz_init();
+    Math::GMPz::Rmpz_sub($nk, $n, $k);
+    $k = $nk if Math::GMPz::Rmpz_cmp($nk, $k) < 0;
+
+    return Math::Prime::Util::GMP::modint($n, $abs_m) if Math::GMPz::Rmpz_cmp_ui($k, 1) == 0;
+
+    if (HAS_PRIME_UTIL && Math::GMPz::Rmpz_fits_ulong_p($n) && Math::GMPz::Rmpz_cmp_ui($abs_m, 1e7) <= 0) {
+        return Math::Prime::Util::binomialmod($n, $k, $abs_m);
     }
 
-    if (Math::GMPz::Rmpz_sgn($k) == 0 or Math::GMPz::Rmpz_cmp($k, $n) == 0) {
-        return 1;
+    if (   Math::GMPz::Rmpz_cmp_ui($k, 1e4) <= 0
+        && Math::GMPz::Rmpz_sizeinbase($n, 2) * Math::GMPz::Rmpz_get_ui($k) <= 2_000_000) {
+        return _small_k_binomialmod($n, $k, $abs_m);
     }
 
-    if (Math::GMPz::Rmpz_cmp_ui($k, 1) == 0 or $k == $n - 1) {
-        return $n;
-    }
-
-    if (Math::GMPz::Rmpz_cmp($n - $k, $k) < 0) {
-        $k = $n - $k;
-    }
-
-    if (HAS_PRIME_UTIL and Math::GMPz::Rmpz_fits_ulong_p($n) and Math::GMPz::Rmpz_cmpabs_ui($m, 1e7) <= 0) {
-        return Math::Prime::Util::binomialmod($n, $k, $m);
-    }
-
-    if (Math::GMPz::Rmpz_cmp_ui($k, 1e4) <= 0) {
-        return _small_k_binomialmod($n, $k, $m);
-    }
-
+    my ($tn, $tk, $tr, $np_z, $kp_z, $rem, $prq_z) = map { Math::GMPz::Rmpz_init() } 1 .. 7;
     my @F;
 
-    foreach my $pp (_factor_exp(Math::Prime::Util::GMP::absint($m))) {
+    foreach my $pp (_factor_exp($abs_m)) {
         my ($p, $q) = @$pp;
 
         if ($q == 1) {
-            if (HAS_PRIME_UTIL and $n < ULONG_MAX and $p < ULONG_MAX) {
+            if (   HAS_PRIME_UTIL
+                && Math::Prime::Util::GMP::cmpint($n, ULONG_MAX) < 0
+                && Math::Prime::Util::GMP::cmpint($p, ULONG_MAX) < 0) {
                 push @F, [Math::Prime::Util::binomialmod($n, $k, $p), $p];
             }
             else {
@@ -17682,118 +17825,75 @@ sub _modular_binomial {
             next;
         }
 
-        my $d = __ilog__($n, $p) + 1;
+        # Kummer carry counts via single-pass fdiv_qr
+        my $p_z = Math::GMPz::Rmpz_init_set_str($p, 10);
+        my (@e, $carry) = ((), 0);
+        Math::GMPz::Rmpz_set($tn, $n);
+        Math::GMPz::Rmpz_set($tk, $k);
 
-        my (@np, @kp);
-
-        {
-            my $pi = 1;
-            foreach my $i (0 .. $d) {
-                push @np, Math::Prime::Util::GMP::modint(Math::Prime::Util::GMP::divint($n, $pi), $p);
-                push @kp, Math::Prime::Util::GMP::modint(Math::Prime::Util::GMP::divint($k, $pi), $p);
-                $pi = Math::Prime::Util::GMP::mulint($pi, $p);
-            }
+        while (Math::GMPz::Rmpz_sgn($tk) > 0 || $carry) {
+            Math::GMPz::Rmpz_fdiv_qr($tn, $np_z, $tn, $p_z);
+            Math::GMPz::Rmpz_fdiv_qr($tk, $kp_z, $tk, $p_z);
+            my $cmp = Math::GMPz::Rmpz_cmp($np_z, $kp_z);
+            $carry = ($cmp < 0 || ($cmp == 0 && $carry)) ? 1 : 0;
+            push @e, $carry;
         }
 
-        my @e;
-
-        foreach my $i (0 .. $d) {
-            $e[$i] = ($np[$i] < ($kp[$i] + (($i > 0) ? $e[$i - 1] : 0))) ? 1 : 0;
-        }
-
-        for (my $i = $d - 1 ; $i >= 0 ; --$i) {
+        for (my $i = $#e - 1 ; $i >= 0 ; --$i) {
             $e[$i] += $e[$i + 1];
         }
 
-        if ($e[0] >= $q) {
-            push @F, [0, Math::Prime::Util::GMP::powint($p, $q)];
+        my $e0 = $e[0] // 0;
+        if ($e0 >= $q) {
+            push @F, [0, $pq];
             next;
         }
 
         if (_is_small_k_binomialmod($n, $k, Math::Prime::Util::GMP::mulint($p, $q))) {
-            my $bin = _small_k_binomialmod($n, $k, $pq, $p);
-            push @F, [$bin, $pq];
+            push @F, [_small_k_binomialmod($n, $k, $pq, $p), $pq];
             next;
         }
 
-        if (HAS_PRIME_UTIL and $n < ULONG_MAX and $pq < 1e7) {
+        if (   HAS_PRIME_UTIL
+            && Math::Prime::Util::GMP::cmpint($n,  ULONG_MAX) < 0
+            && Math::Prime::Util::GMP::cmpint($pq, 1e7) < 0) {
             push @F, [Math::Prime::Util::binomialmod($n, $k, $pq), $pq];
             next;
         }
 
-        my $rq  = $q - $e[0];
+        # Granville's theorem modulo p^(q - e0)
+        my $rq  = $q - $e0;
         my $prq = Math::Prime::Util::GMP::powint($p, $rq);
+        Math::GMPz::Rmpz_set_str($prq_z, $prq, 10);
+        Math::GMPz::Rmpz_set($tn, $n);
+        Math::GMPz::Rmpz_set($tk, $k);
+        Math::GMPz::Rmpz_sub($tr, $n, $k);
 
-        my (@N, @K, @R);
-
-        {
-            my $pi = 1;
-            my $r  = Math::Prime::Util::GMP::subint($n, $k);
-            foreach my $i (0 .. $d) {
-                push @N, Math::Prime::Util::GMP::modint(Math::Prime::Util::GMP::divint($n, $pi), $prq);
-                push @K, Math::Prime::Util::GMP::modint(Math::Prime::Util::GMP::divint($k, $pi), $prq);
-                push @R, Math::Prime::Util::GMP::modint(Math::Prime::Util::GMP::divint($r, $pi), $prq);
-                $pi = Math::Prime::Util::GMP::mulint($pi, $p);
-            }
-        }
-
-        my @NKR = (
-                   sort { Math::Prime::Util::GMP::cmpint($a->[3], $b->[3]) }
-                   map  { [$N[$_], $K[$_], $R[$_], Math::Prime::Util::GMP::vecsum($N[$_], $K[$_], $R[$_])] } 0 .. $#N
-                  );
-
-        @N = map { $_->[0] } @NKR;
-        @K = map { $_->[1] } @NKR;
-        @R = map { $_->[2] } @NKR;
-
-        my %acc  = ('0' => 1);
-        my $nfac = 1;
-
-        if (FAST_MODE and $prq < ULONG_MAX and Math::Prime::Util::GMP::cmpint($p, $n) < 0) {
-            foreach my $k (1 .. List::Util::min(List::Util::max(@N, @K, @R), 1e3)) {
-                if ($k % $p) {
-                    $nfac =
-                      HAS_PRIME_UTIL
-                      ? Math::Prime::Util::mulmod($nfac, $k, $prq)
-                      : Math::Prime::Util::GMP::mulmod($nfac, $k, $prq);
+        my %exp;
+        while (Math::GMPz::Rmpz_sgn($tn) > 0) {
+            for my $pair ([$tn, 1], [$tk, -1], [$tr, -1]) {
+                my ($val, $w) = @$pair;
+                if (Math::GMPz::Rmpz_sgn($val) > 0) {
+                    Math::GMPz::Rmpz_mod($rem, $val, $prq_z);
+                    my $s = Math::GMPz::Rmpz_get_str($rem, 10);
+                    $exp{$s} += $w if $s ne '0';
+                    Math::GMPz::Rmpz_fdiv_q($val, $val, $p_z);
                 }
-                $acc{$k} = $nfac;
             }
         }
 
-        my $v = Math::Prime::Util::GMP::powmod($p, $e[0], $pq);
+        my $v = _binom_pe_granville($p, $rq, $prq, \%exp);
 
-        {
-            my $from = 0;
-            my $res  = 1;
-
-            foreach my $j (0 .. $d) {
-
-                my @pairs;
-                my ($x, $y, $z);
-
-                ($x = $acc{$N[$j]}) // push(@pairs, [\$x, $N[$j]]);
-                ($y = $acc{$K[$j]}) // push(@pairs, [\$y, $K[$j]]);
-                ($z = $acc{$R[$j]}) // push(@pairs, [\$z, $R[$j]]);
-
-                foreach my $pair (sort { Math::Prime::Util::GMP::cmpint($a->[1], $b->[1]) } @pairs) {
-                    ${$pair->[0]} = _factorial_without_prime($pair->[1], $p, $rq, $prq, \$from, \$res);
-                }
-
-                $y = Math::Prime::Util::GMP::mulmod($y, $z, $pq);
-                $x = Math::Prime::Util::GMP::divmod($x, $y, $pq) if ($y ne '1');
-                $v = Math::Prime::Util::GMP::mulmod($v, $x, $pq);
-            }
+        if (($p > 2 || $rq < 3) && $v && (($e[$rq - 1] // 0) & 1)) {
+            $v = Math::Prime::Util::GMP::subint($prq, $v);
         }
 
-        if ($p > 2 or $rq < 3) {
-            $v = Math::Prime::Util::GMP::mulmod($v, ((($e[$rq - 1] // 0) % 2 == 0) ? 1 : -1), $pq);
-        }
+        $v = Math::Prime::Util::GMP::mulint($v, Math::Prime::Util::GMP::powint($p, $e0)) if $e0;
 
         push @F, [$v, $pq];
     }
 
-    Math::Prime::Util::GMP::chinese(@F);
+    return Math::Prime::Util::GMP::chinese(@F);
 }
 
 sub binomialmod {
@@ -17805,9 +17905,9 @@ sub binomialmod {
     $k = $$k;
     $m = $$m;
 
-    if (FAST_MODE and HAS_PRIME_UTIL and !ref($n) and !ref($k) and !ref($m) and CORE::abs($m) <= 1e7) {
+    if (FAST_MODE && HAS_PRIME_UTIL && !ref($n) && !ref($k) && !ref($m) && CORE::abs($m) <= 1e7) {
         $m || goto &nan;
-        my $r = Math::Prime::Util::GMP::modint(Math::Prime::Util::binomialmod($n, $k, $m), $m);
+        my $r = Math::Prime::Util::GMP::modint(Math::Prime::Util::binomialmod($n, $k, CORE::abs($m)), $m);
         return bless \$r;
     }
 
