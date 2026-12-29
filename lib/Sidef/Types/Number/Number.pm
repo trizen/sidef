@@ -6819,15 +6819,13 @@ sub _tangent_numbers {
 
     $n <<= 1 if ($n <= 512);
 
-    my @T = (Math::GMPz::Rmpz_init_set_ui(1));
+    my @T = map { Math::GMPz::Rmpz_init_set_ui(1) } 0 .. $n;
 
     foreach my $k (1 .. $n) {
-        Math::GMPz::Rmpz_mul_ui($T[$k] = Math::GMPz::Rmpz_init(), $T[$k - 1], $k * ($k + 1));
-    }
-
-    foreach my $k (1 .. $n - 1) {
+        Math::GMPz::Rmpz_mul_2exp($T[$k], $T[$k], 1);
         foreach my $j ($k + 1 .. $n) {
-            Math::GMPz::Rmpz_addmul_ui($T[$j], $T[$j - 1], ($j - $k) * ($j - $k + 1));
+            Math::GMPz::Rmpz_mul_ui($T[$j], $T[$j], ($j - $k + 1) * ($j - $k + 2));
+            Math::GMPz::Rmpz_add($T[$j], $T[$j], $T[$j - 1]);
         }
     }
 
