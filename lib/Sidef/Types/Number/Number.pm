@@ -6822,13 +6822,12 @@ sub _tangent_numbers {
     my @T = (Math::GMPz::Rmpz_init_set_ui(1));
 
     foreach my $k (1 .. $n) {
-        Math::GMPz::Rmpz_mul_ui($T[$k] = Math::GMPz::Rmpz_init(), $T[$k - 1], $k);
+        Math::GMPz::Rmpz_mul_ui($T[$k] = Math::GMPz::Rmpz_init(), $T[$k - 1], $k * ($k + 1));
     }
 
-    foreach my $k (1 .. $n) {
-        foreach my $j ($k .. $n) {
-            Math::GMPz::Rmpz_mul_ui($T[$j], $T[$j], $j - $k + 2);
-            Math::GMPz::Rmpz_addmul_ui($T[$j], $T[$j - 1], $j - $k);
+    foreach my $k (1 .. $n - 1) {
+        foreach my $j ($k + 1 .. $n) {
+            Math::GMPz::Rmpz_addmul_ui($T[$j], $T[$j - 1], ($j - $k) * ($j - $k + 1));
         }
     }
 
