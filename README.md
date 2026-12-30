@@ -16,7 +16,7 @@
 
 **A modern, high-level programming language for versatile general-purpose applications**
 
-[Website](https://github.com/trizen/sidef) • [Tutorial](https://github.com/trizen/sidef/blob/master/SIDEF_BEGINNER_GUIDE.md) • [Documentation](https://trizen.gitbook.io/sidef-lang/) • [Try Online](https://tio.run/#sidef) • [Discussions](https://github.com/trizen/sidef/discussions)
+[Install](#-installation) • [Tutorial](https://github.com/trizen/sidef/blob/master/SIDEF_BEGINNER_GUIDE.md) • [Documentation](https://trizen.gitbook.io/sidef-lang/) • [Try Online](https://tio.run/#sidef) • [Discussions](https://github.com/trizen/sidef/discussions)
 
 [![CPAN](https://img.shields.io/badge/CPAN-Sidef-blue)](https://metacpan.org/release/Sidef)
 [![Perl](https://img.shields.io/badge/Perl-5.18%2B-blue)](https://www.perl.org/)
@@ -32,7 +32,8 @@ Sidef is a modern, expressive programming language that combines the elegance of
 
 ```ruby
 # Exact rational arithmetic — no floating-point surprises
-say (1/3 + 1/6)         #=> 1/2
+say (1/3 + 1/6).as_frac     #=> 1/2
+say (1/3 + 1/6 == 1/2)      #=> true
 
 # Built-in number theory
 say (2**127 - 1)        #=> 170141183460469231731687303715884105727 (Mersenne prime)
@@ -78,11 +79,34 @@ Sidef is an excellent choice for:
 - 🖥 Interactive REPL with built-in help
 
 
-## 🚀 Quick Start
+## 📥 Installation
 
-### Prerequisites
+| System | Command or package |
+|--------|--------------------|
+| **macOS / Linux** ([Homebrew](https://brew.sh/)) | `brew install trizen/sidef/sidef` |
+| **Any system with Perl** ([CPAN](https://metacpan.org/release/Sidef)) | `cpanm Sidef` |
+| **Arch Linux** | [`sidef` (AUR)](https://aur.archlinux.org/packages/sidef/) |
+| **Slackware** | [`perl-Sidef` (SlackBuilds)](https://slackbuilds.org/repository/15.0/perl/perl-Sidef/) |
+| **Other distributions** | [Search pkgs.org](https://pkgs.org/download/perl-Sidef) |
 
-Sidef requires **Perl 5.18+** and the following C libraries:
+### Homebrew
+
+```bash
+brew install trizen/sidef/sidef
+```
+
+This installs Sidef together with Perl, the C libraries and the Perl modules it needs. To upgrade later:
+
+```bash
+brew update
+brew upgrade sidef
+```
+
+To build the latest development version, use `brew install --HEAD trizen/sidef/sidef` (run `brew uninstall sidef` first if it is already installed). See the [Homebrew tap](https://github.com/trizen/homebrew-sidef) for troubleshooting.
+
+### CPAN
+
+Sidef requires **Perl 5.18+** and the following C libraries, which must be installed first:
 
 | Library | Purpose |
 |---------|---------|
@@ -90,67 +114,67 @@ Sidef requires **Perl 5.18+** and the following C libraries:
 | [MPFR](https://www.mpfr.org/) | Arbitrary-precision floats |
 | [MPC](https://www.multiprecision.org/mpc/) | Arbitrary-precision complex numbers |
 
-**Debian/Ubuntu:**
 ```bash
+# Debian / Ubuntu
 sudo apt-get install libgmp-dev libmpfr-dev libmpc-dev
-```
 
-**Arch Linux:**
-```bash
+# Fedora
+sudo dnf install gmp-devel mpfr-devel libmpc-devel
+
+# Arch Linux
 sudo pacman -S gmp mpfr libmpc
-```
 
-**Termux:**
-```bash
+# Termux
 pkg install perl make clang libgmp libmpfr libmpc
 ```
 
-### Installation
+Then install Sidef:
 
-**Via CPAN:**
 ```bash
-cpan Sidef
-# or (skip tests for faster install):
-cpan -T Sidef
-# or with cpanminus:
-cpanm Sidef
+cpanm Sidef       # using cpanminus
+cpan Sidef        # or using the CPAN shell
+cpan -T Sidef     # skip the tests, for a faster install
 ```
 
-**Build from source:**
+### From source
+
+With the C libraries above installed:
+
 ```bash
 git clone https://github.com/trizen/sidef.git
 cd sidef
+cpanm --installdeps .
 perl Makefile.PL
 make
 make test
 make install
 ```
 
-**Via AUR:**
+You can also run Sidef straight from the cloned directory, without `make install`:
+
 ```bash
-trizen -S sidef
+./bin/sidef script.sf
 ```
 
-**Platform packages:**
-- **Arch Linux**: [AUR package](https://aur.archlinux.org/packages/sidef/)
-- **Slackware**: [SlackBuilds](https://slackbuilds.org/repository/15.0/perl/perl-Sidef/)
-- **Other systems**: See [pkgs.org](https://pkgs.org/download/perl-Sidef)
+## 🚀 Quick Start
 
-### Hello World
+Save this as `hello.sf`:
 
 ```ruby
 say "Hello, World!"
 ```
 
+Then run it, or try a one-liner:
+
 ```bash
 sidef hello.sf
 sidef -E 'say "Hello, World!"'
-sidef -i            # start the REPL
+sidef               # start the REPL
 ```
 
 ### Try It Online
 
-Experiment with Sidef instantly at **[Try It Online](https://tio.run/#sidef)** without any installation.
+Experiment with Sidef at **[Try It Online](https://tio.run/#sidef)** without installing anything.
 
 ## 🔤 Language at a Glance
 
@@ -248,6 +272,11 @@ sidef [options] [script.sf] [script-arguments]
 | `-P int` | Set floating-point precision in bits (default: 192) |
 | `-O level` | Optimization level: `0` (none), `1` (recommended), `2` (max) |
 | `-s` | Enable precompilation (cache compiled code) |
+| `-N 'options'` | Set `Number` class variables, e.g. `'VERBOSE=1; USE_PARI_GP=1'` |
+| `-M mode` | Set the floating-point rounding mode |
+| `-o file` | Output file for compiled or deparsed code |
+| `-w` | Enable warnings with stack backtrace |
+| `-v` | Show version information |
 | `-t` | Test mode: treat all arguments as script files |
 | `-D` | Dump the Abstract Syntax Tree (AST) |
 | `-H` | Interactive help mode for exploring documentation |
@@ -267,21 +296,19 @@ sidef -t tests/*.sf                          # run test files
 
 ## 🖥️ Interactive Mode (REPL)
 
-Start the REPL with `sidef -i`:
+Start the REPL by running `sidef` with no arguments (or `sidef -i`). Each result is numbered:
 
 ```
-$ sidef -i
-sidef> say "Hello!"
-Hello!
-sidef> x = 2**64
-18446744073709551616
-sidef> x.is_prime
-false
-sidef> is_prime(2**127 - 1)
-true
-sidef> 1..10 -> map { .square }.sum
-385
-sidef> quit
+$ sidef
+> var x = 2**64
+#1 = 18446744073709551616
+> x.is_prime
+#2 = false
+> is_prime(2**127 - 1)
+#3 = true
+> 1..10 -> map { .square }.sum
+#4 = 385
+> quit
 ```
 
 Use `-H` to open interactive documentation help:
@@ -464,15 +491,24 @@ Although Sidef is a high-level language, its numerical core is powered by highly
 
 ## 📚 Documentation & Learning Resources
 
+### Learning the language
+
 | Resource | Description |
 |----------|-------------|
-| 📘 [Sidef GitBook](https://trizen.gitbook.io/sidef-lang/) | The complete language reference — covers everything |
 | 📄 [Beginner's Guide](https://github.com/trizen/sidef/blob/master/SIDEF_BEGINNER_GUIDE.md) | Start here if you're new to Sidef |
 | 📝 [Advanced Guide](https://github.com/trizen/sidef/blob/master/SIDEF_ADVANCED_GUIDE.md) | Comprehensive language tutorial |
-| 📕 [Full PDF Documentation](https://github.com/trizen/sidef/releases/download/26.12/sidef-documentation.pdf) | Offline PDF version of the complete language documentation |
-| 📑 [Number Theory Cheatsheet](https://github.com/trizen/sidef/blob/master/NUMBER_THEORY_CHEATSHEET.md) | Quick reference for Sidef's number theory functions |
-| 📚 [Number Theory Guide](https://github.com/trizen/sidef/blob/master/NUMBER_THEORY_GUIDE.md) | Deep dive into Sidef's mathematical superpowers |
-| 🔢 [Number Theory Reference](https://github.com/trizen/sidef/blob/master/NUMBER_THEORY_REFERENCE.md) | Complete function reference for number theory |
+| 📘 [Sidef GitBook](https://trizen.gitbook.io/sidef-lang/) | The complete language reference |
+| 📕 [PDF Documentation](https://github.com/trizen/sidef/releases/latest/download/sidef-documentation.pdf) | Offline version of the language documentation |
+
+### Mathematics and number theory
+
+| Resource | Description |
+|----------|-------------|
+| 🎓 [Number Theory Introduction](https://github.com/trizen/sidef/blob/master/NUMBER_THEORY_INTRODUCTION.md) | Research-oriented tutorial on exact arithmetic, number theory, algebraic structures and analytic methods; read it after the Beginner's Guide |
+| 📚 [Number Theory Guide](https://github.com/trizen/sidef/blob/master/NUMBER_THEORY_GUIDE.md) | Deep dive into Sidef's mathematical features |
+| 🧮 [Computational Algebra Guide](https://github.com/trizen/sidef/blob/master/COMPUTATIONAL_ALGEBRA_GUIDE.md) | Modular, Gaussian, quadratic, quaternion and polynomial types |
+| 📑 [Number Theory Cheatsheet](https://github.com/trizen/sidef/blob/master/NUMBER_THEORY_CHEATSHEET.md) | Quick reference for common functions |
+| 🔢 [Number Theory Reference](https://github.com/trizen/sidef/blob/master/NUMBER_THEORY_REFERENCE.md) | Function reference for number theory |
 
 ### Code Examples
 
@@ -491,15 +527,6 @@ Have questions or need help? Join the conversation:
 
 - **[Discussion Forum](https://github.com/trizen/sidef/discussions/categories/q-a)** - Q&A and community discussions
 - **[GitHub Issues](https://github.com/trizen/sidef/issues)** - Bug reports and feature requests
-
-## 📦 Distribution Availability
-
-| Platform | Package | Link |
-|----------|---------|------|
-| **CPAN** | `Sidef` | [metacpan.org](https://metacpan.org/release/Sidef) |
-| **Package Search** | Multiple distributions | [pkgs.org](https://pkgs.org/download/perl-Sidef) |
-| **Arch Linux** | `sidef` (AUR) | [AUR Package](https://aur.archlinux.org/packages/sidef/) |
-| **Slackware** | `perl-Sidef` | [SlackBuilds.org](https://slackbuilds.org/repository/15.0/perl/perl-Sidef/) |
 
 ## 🤝 Contributing
 
@@ -527,3 +554,4 @@ This program is free software; you can redistribute it and/or modify it under th
 [⭐ Star us on GitHub](https://github.com/trizen/sidef) • [📖 Read the docs](https://trizen.gitbook.io/sidef-lang/) • [💬 Join discussions](https://github.com/trizen/sidef/discussions)
 
 </div>
+
