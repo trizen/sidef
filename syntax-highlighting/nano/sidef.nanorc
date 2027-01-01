@@ -1,0 +1,17 @@
+## Sidef syntax highlighting for GNU nano
+syntax sidef "\.sf$"
+header "^#!.*sidef"
+comment "#"
+
+color brightmagenta "\<(if|elsif|else|unless|while|until|for|foreach|given|when|case|default|loop|do|return|next|break|continue|try|catch|gather|take|with|orwith|goto|include|import|and|or|not|in|is)\>"
+color yellow "\<(var|global|local|del|has|const|define|static|func|method|class|module|struct|subset|enum)\>"
+color brightblue "\<(say|print|read|defined|die|warn|eval|assert|assert_eq|assert_ne)\>"
+color cyan "\<(true|false|nil|null|Inf|NaN|self|ARGV|ARGF|ENV|STDIN|STDOUT|STDERR)\>"
+color brightcyan "\<(Array|Arr|Hash|Set|Bag|String|Str|Number|Num|File|Dir|Math|Sys|Vector|Matrix|Polynomial|Poly|Fraction|Mod|Gauss|Quadratic|Range|Complex|Bool|Time|Date|Regex|Pair)\>"
+color brightred "\<([0-9][0-9_]*(\.[0-9]+)?([eE][+-]?[0-9]+)?|0x[0-9A-Fa-f]+|0b[01]+)\>"
+color red "(^|[=(,{!&|?:~])[[:space:]]*/[^/*= ]([^/\\]|\\.)*/[a-z]*"
+color green ""([^"\\]|\\.)*""
+color green "'([^'\\]|\\.)*'"
+color green "%[a-zA-Z]?(\([^)]*\)|\[[^]]*\]|\{[^}]*\})"
+color blue "(^|[[:space:];])#.*$"
+color blue start="/\*" end="\*/"

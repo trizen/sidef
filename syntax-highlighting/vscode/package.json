@@ -1,0 +1,16 @@
+{
+  "name": "language-sidef",
+  "displayName": "Sidef",
+  "description": "Syntax highlighting for the Sidef programming language",
+  "version": "0.1.0",
+  "publisher": "trizen",
+  "license": "Artistic-2.0",
+  "repository": { "type": "git", "url": "https://github.com/trizen/sidef", "directory": "syntax-highlighting/vscode" },
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [{ "id": "sidef", "aliases": ["Sidef"], "extensions": [".sf"],
+                    "firstLine": "^#!.*\\bsidef\\b", "configuration": "./language-configuration.json" }],
+    "grammars": [{ "language": "sidef", "scopeName": "source.sidef", "path": "./grammars/sidef.tmLanguage.json" }]
+  }
+}

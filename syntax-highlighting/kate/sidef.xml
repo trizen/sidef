@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE language>
+<language name="Sidef" section="Scripts" extensions="*.sf" mimetype="text/x-sidef" version="1" kateversion="5.0" license="Artistic-2.0">
+  <highlighting>
+    <list name="control"><item>if</item><item>elsif</item><item>else</item><item>unless</item><item>while</item><item>until</item><item>for</item><item>foreach</item><item>given</item><item>when</item><item>case</item><item>default</item><item>loop</item><item>do</item><item>return</item><item>next</item><item>break</item><item>continue</item><item>try</item><item>catch</item><item>gather</item><item>take</item><item>with</item><item>orwith</item><item>goto</item><item>include</item><item>import</item><item>and</item><item>or</item><item>not</item><item>in</item><item>is</item></list>
+    <list name="decl"><item>var</item><item>global</item><item>local</item><item>del</item><item>has</item><item>const</item><item>define</item><item>static</item><item>func</item><item>method</item><item>class</item><item>module</item><item>struct</item><item>subset</item><item>enum</item></list>
+    <list name="builtin"><item>say</item><item>print</item><item>read</item><item>defined</item><item>die</item><item>warn</item><item>eval</item><item>assert</item><item>assert_eq</item><item>assert_ne</item></list>
+    <list name="const"><item>true</item><item>false</item><item>nil</item><item>null</item><item>Inf</item><item>NaN</item><item>Infi</item><item>NaNi</item><item>self</item><item>ARGV</item><item>ARGF</item><item>ENV</item><item>STDIN</item><item>STDOUT</item><item>STDERR</item><item>DATA</item><item>__FILE__</item><item>__LINE__</item><item>__DATE__</item><item>__TIME__</item></list>
+    <list name="type"><item>File</item><item>FileHandle</item><item>Dir</item><item>DirHandle</item><item>Arr</item><item>Array</item><item>Pair</item><item>Vec</item><item>Vector</item><item>Matrix</item><item>Enumerator</item><item>Hash</item><item>Set</item><item>Bag</item><item>Str</item><item>String</item><item>Num</item><item>Number</item><item>Poly</item><item>Polynomial</item><item>PolyMod</item><item>PolynomialMod</item><item>Frac</item><item>Fraction</item><item>Mod</item><item>Gauss</item><item>Quadratic</item><item>Quaternion</item><item>Range</item><item>RangeStr</item><item>RangeString</item><item>RangeNum</item><item>RangeNumber</item><item>Complex</item><item>Math</item><item>Pipe</item><item>Ref</item><item>Socket</item><item>SocketHandle</item><item>Bool</item><item>Sys</item><item>Sig</item><item>Regex</item><item>Regexp</item><item>Time</item><item>Date</item><item>Perl</item><item>Sidef</item><item>Object</item><item>Parser</item><item>Block</item><item>Backtick</item><item>Lazy</item><item>LazyMethod</item><item>NamedParam</item></list>
+    <contexts>
+      <context name="Normal" attribute="Normal" lineEndContext="#stay">
+        <RegExpr String="#`\(" attribute="Comment" context="EmbComment"/>
+        <RegExpr String="#.*$" attribute="Comment" context="#stay"/>
+        <Detect2Chars char="/" char1="*" attribute="Comment" context="Block"/>
+        <RegExpr String="^__(?:END|DATA)__\b" attribute="Comment" context="Data" column="0"/>
+        <RegExpr String="&lt;&lt;(?:[-~]&quot;?|&quot;)(\w+)&quot;?" attribute="String" context="Heredoc"/>
+        <RegExpr String="&lt;&lt;[-~]?&#x27;(\w+)&#x27;" attribute="String" context="Heredoc"/>
+        <DetectChar char="&quot;" attribute="String" context="DQ"/>
+        <DetectChar char="&#x27;" attribute="String" context="SQ"/>
+        <DetectChar char="`" attribute="String" context="BQ"/>
+        <RegExpr String="%r\{" attribute="Regex" context="Regexp"/>
+        <RegExpr String="%Q\(" attribute="String" context="QQ"/>
+        <RegExpr String="%Q\[" attribute="String" context="QQs"/>
+        <RegExpr String="%Q\{" attribute="String" context="QQc"/>
+        <RegExpr String="%Q&lt;" attribute="String" context="QQa"/>
+        <RegExpr String="%(?:perl|Perl|[A-Za-z])?\(" attribute="String" context="Qp"/>
+        <RegExpr String="%(?:perl|Perl|[A-Za-z])?\[" attribute="String" context="Qs"/>
+        <RegExpr String="%(?:perl|Perl|[A-Za-z])?\{" attribute="String" context="Qc"/>
+        <RegExpr String="%(?:perl|Perl|[A-Za-z])?&lt;" attribute="String" context="Qa"/>
+        <RegExpr String="(?:^|(?&lt;=[=(,\[{!&amp;|?:;~]))\s*/(?![/*=\s])(?:\\.|[^/\\])+/[a-z]*" attribute="Regex" context="#stay"/>
+        <RegExpr String="(?&lt;!\.)\.[^\W\d]\w*!?" attribute="Function" context="#stay"/>
+        <keyword String="control" attribute="Control" context="#stay"/>
+        <keyword String="decl" attribute="Declaration" context="#stay"/>
+        <keyword String="builtin" attribute="Builtin" context="#stay"/>
+        <keyword String="const" attribute="Constant" context="#stay"/>
+        <keyword String="type" attribute="Type" context="#stay"/>
+        <RegExpr String="\$(?:\d+|[^\W\d]\w*|.)" attribute="Variable" context="#stay"/>
+        <RegExpr String="\b(?:0[xX][0-9A-Fa-f_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?[if]?)\b" attribute="Number" context="#stay"/>
+        <RegExpr String="(?&lt;![\w:)\]]):[^\W\d]\w*" attribute="Constant" context="#stay"/>
+        <RegExpr String="//=?" attribute="Operator" context="#stay"/>
+      </context>
+      <context name="Braces" attribute="Normal" lineEndContext="#stay">
+        <DetectChar char="{" attribute="Normal" context="Braces"/>
+        <DetectChar char="}" attribute="Normal" context="#pop"/>
+        <IncludeRules context="Normal"/>
+      </context>
+      <context name="Block" attribute="Comment" lineEndContext="#stay">
+        <Detect2Chars char="*" char1="/" attribute="Comment" context="#pop"/>
+      </context>
+      <context name="EmbComment" attribute="Comment" lineEndContext="#stay">
+        <DetectChar char=")" attribute="Comment" context="#pop"/>
+      </context>
+      <context name="Data" attribute="Comment" lineEndContext="#stay">
+
+      </context>
+      <context name="Escapes" attribute="String" lineEndContext="#stay">
+        <RegExpr String="\\." attribute="Escape" context="#stay"/>
+      </context>
+      <context name="Interp" attribute="Normal" lineEndContext="#stay">
+        <DetectChar char="}" attribute="Escape" context="#pop"/>
+        <DetectChar char="{" attribute="Normal" context="Braces"/>
+        <IncludeRules context="Normal"/>
+      </context>
+      <context name="DQ" attribute="String" lineEndContext="#stay">
+        <IncludeRules context="Escapes"/>
+        <Detect2Chars char="#" char1="{" attribute="Escape" context="Interp"/>
+        <DetectChar char="&quot;" attribute="String" context="#pop"/>
+      </context>
+      <context name="SQ" attribute="String" lineEndContext="#stay">
+        <IncludeRules context="Escapes"/>
+        <DetectChar char="&#x27;" attribute="String" context="#pop"/>
+      </context>
+      <context name="BQ" attribute="String" lineEndContext="#stay">
+        <IncludeRules context="Escapes"/>
+        <Detect2Chars char="#" char1="{" attribute="Escape" context="Interp"/>
+        <DetectChar char="`" attribute="String" context="#pop"/>
+      </context>
+      <context name="Qp" attribute="String" lineEndContext="#stay">
+        <IncludeRules context="Escapes"/>
+        <DetectChar char="(" attribute="String" context="Qp"/>
+        <DetectChar char=")" attribute="String" context="#pop"/>
+      </context>
+      <context name="Qs" attribute="String" lineEndContext="#stay">
+        <IncludeRules context="Escapes"/>
+        <DetectChar char="[" attribute="String" context="Qs"/>
+        <DetectChar char="]" attribute="String" context="#pop"/>
+      </context>
+      <context name="Qc" attribute="String" lineEndContext="#stay">
+        <IncludeRules context="Escapes"/>
+        <DetectChar char="{" attribute="String" context="Qc"/>
+        <DetectChar char="}" attribute="String" context="#pop"/>
+      </context>
+      <context name="Qa" attribute="String" lineEndContext="#stay">
+        <IncludeRules context="Escapes"/>
+        <DetectChar char="&lt;" attribute="String" context="Qa"/>
+        <DetectChar char="&gt;" attribute="String" context="#pop"/>
+      </context>
+      <context name="Regexp" attribute="Regex" lineEndContext="#stay">
+        <IncludeRules context="Escapes"/>
+        <DetectChar char="{" attribute="Regex" context="Regexp"/>
+        <DetectChar char="}" attribute="Regex" context="#pop"/>
+      </context>
+      <context name="QQ" attribute="String" lineEndContext="#stay">
+        <IncludeRules context="Escapes"/>
+        <Detect2Chars char="#" char1="{" attribute="Escape" context="Interp"/>
+        <DetectChar char="(" attribute="String" context="Qp"/>
+        <DetectChar char=")" attribute="String" context="#pop"/>
+      </context>
+      <context name="QQs" attribute="String" lineEndContext="#stay">
+        <IncludeRules context="Escapes"/>
+        <Detect2Chars char="#" char1="{" attribute="Escape" context="Interp"/>
+        <DetectChar char="[" attribute="String" context="Qs"/>
+        <DetectChar char="]" attribute="String" context="#pop"/>
+      </context>
+      <context name="QQc" attribute="String" lineEndContext="#stay">
+        <IncludeRules context="Escapes"/>
+        <Detect2Chars char="#" char1="{" attribute="Escape" context="Interp"/>
+        <DetectChar char="{" attribute="String" context="Qc"/>
+        <DetectChar char="}" attribute="String" context="#pop"/>
+      </context>
+      <context name="QQa" attribute="String" lineEndContext="#stay">
+        <IncludeRules context="Escapes"/>
+        <Detect2Chars char="#" char1="{" attribute="Escape" context="Interp"/>
+        <DetectChar char="&lt;" attribute="String" context="Qa"/>
+        <DetectChar char="&gt;" attribute="String" context="#pop"/>
+      </context>
+      <context name="Heredoc" attribute="String" lineEndContext="#stay" dynamic="true">
+        <RegExpr String="^\s*%1$" attribute="String" context="#pop" dynamic="true" column="0"/>
+      </context>
+    </contexts>
+    <itemDatas>
+      <itemData name="Normal" defStyleNum="dsNormal"/>
+      <itemData name="Comment" defStyleNum="dsComment"/>
+      <itemData name="Control" defStyleNum="dsControlFlow"/>
+      <itemData name="Declaration" defStyleNum="dsKeyword"/>
+      <itemData name="Builtin" defStyleNum="dsBuiltIn"/>
+      <itemData name="Constant" defStyleNum="dsConstant"/>
+      <itemData name="Type" defStyleNum="dsDataType"/>
+      <itemData name="Function" defStyleNum="dsFunction"/>
+      <itemData name="Variable" defStyleNum="dsVariable"/>
+      <itemData name="Number" defStyleNum="dsDecVal"/>
+      <itemData name="String" defStyleNum="dsString"/>
+      <itemData name="Regex" defStyleNum="dsSpecialString"/>
+      <itemData name="Escape" defStyleNum="dsSpecialChar"/>
+      <itemData name="Operator" defStyleNum="dsOperator"/>
+    </itemDatas>
+  </highlighting>
+  <general>
+    <comments>
+      <comment name="singleLine" start="#"/>
+      <comment name="multiLine" start="/*" end="*/"/>
+    </comments>
+    <keywords casesensitive="1"/>
+  </general>
+</language>

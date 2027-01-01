@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<language id="sidef" name="Sidef" version="2.0" _section="Script">
+  <metadata><property name="globs">*.sf</property><property name="mimetypes">text/x-sidef</property><property name="line-comment-start">#</property><property name="block-comment-start">/*</property><property name="block-comment-end">*/</property></metadata>
+  <styles>
+    <style id="comment" name="Comment" map-to="def:comment"/>
+    <style id="string" name="String" map-to="def:string"/>
+    <style id="escape" name="Escape" map-to="def:special-char"/>
+    <style id="regex" name="Regex" map-to="def:special-constant"/>
+    <style id="keyword" name="Keyword" map-to="def:keyword"/>
+    <style id="builtin" name="Builtin" map-to="def:builtin"/>
+    <style id="constant" name="Constant" map-to="def:constant"/>
+    <style id="type" name="Type" map-to="def:type"/>
+    <style id="function" name="Function" map-to="def:function"/>
+    <style id="variable" name="Variable" map-to="def:identifier"/>
+    <style id="number" name="Number" map-to="def:number"/>
+    <style id="operator" name="Operator" map-to="def:operator"/>
+  </styles>
+  <definitions>
+    <context id="escape" style-ref="escape"><match>\\.</match></context>
+    <context id="old-dq" style-ref="string"><match>\\"(?:(?!\\")[^}\n])*\\"</match></context>
+    <context id="interp" style-ref="escape" class-disabled="string"><start>#\{</start><end>\}</end><include><context ref="old-dq"/><context ref="braces"/><context ref="sidef"/></include></context>
+    <context id="braces"><start>\{</start><end>\}</end><include><context ref="braces"/><context ref="sidef"/></include></context>
+    <context id="nest-p" style-ref="string" class="string"><start>\(</start><end>\)</end><include><context ref="escape"/><context ref="nest-p"/></include></context>
+    <context id="nest-s" style-ref="string" class="string"><start>\[</start><end>\]</end><include><context ref="escape"/><context ref="nest-s"/></include></context>
+    <context id="nest-c" style-ref="string" class="string"><start>\{</start><end>\}</end><include><context ref="escape"/><context ref="nest-c"/></include></context>
+    <context id="nest-a" style-ref="string" class="string"><start>&lt;</start><end>&gt;</end><include><context ref="escape"/><context ref="nest-a"/></include></context>
+    <context id="emb" style-ref="comment" class="comment"><start>#`\(</start><end>\)</end><include><context ref="nest-p"/></include></context>
+    <context id="line-comment" style-ref="comment" end-at-line-end="true" class="comment"><start>#</start></context>
+    <context id="block-comment" style-ref="comment" class="comment"><start>/\*</start><end>\*/</end></context>
+    <context id="data" style-ref="comment" class="comment"><start>^__(?:END|DATA)__\b</start></context>
+    <context id="heredoc0" style-ref="string" class="string"><start>&lt;&lt;(?:[-~]&quot;?|&quot;)(\w+)&quot;?</start><end>^\s*\%{1@start}$</end><include><context ref="interp"/></include></context>
+    <context id="heredoc1" style-ref="string" class="string"><start>&lt;&lt;[-~]?&#x27;(\w+)&#x27;</start><end>^\s*\%{1@start}$</end></context>
+    <context id="dq" style-ref="string" class="string"><start>&quot;</start><end>&quot;</end><include><context ref="escape"/><context ref="interp"/></include></context>
+    <context id="sq" style-ref="string" class="string"><start>&#x27;</start><end>&#x27;</end><include><context ref="escape"/></include></context>
+    <context id="bq" style-ref="string" class="string"><start>`</start><end>`</end><include><context ref="escape"/><context ref="interp"/></include></context>
+    <context id="re-r" style-ref="regex" class="string"><start>%r\{</start><end>\}[a-z]*</end><include><context ref="escape"/><context ref="nest-c"/></include></context>
+    <context id="qq-p" style-ref="string" class="string"><start>%Q\(</start><end>\)</end><include><context ref="escape"/><context ref="interp"/><context ref="nest-p"/></include></context>
+    <context id="qq-s" style-ref="string" class="string"><start>%Q\[</start><end>\]</end><include><context ref="escape"/><context ref="interp"/><context ref="nest-s"/></include></context>
+    <context id="qq-c" style-ref="string" class="string"><start>%Q\{</start><end>\}</end><include><context ref="escape"/><context ref="interp"/><context ref="nest-c"/></include></context>
+    <context id="qq-a" style-ref="string" class="string"><start>%Q&lt;</start><end>&gt;</end><include><context ref="escape"/><context ref="interp"/><context ref="nest-a"/></include></context>
+    <context id="q-p" style-ref="string" class="string"><start>%(?:perl|Perl|[A-Za-z])?\(</start><end>\)</end><include><context ref="escape"/><context ref="nest-p"/></include></context>
+    <context id="q-s" style-ref="string" class="string"><start>%(?:perl|Perl|[A-Za-z])?\[</start><end>\]</end><include><context ref="escape"/><context ref="nest-s"/></include></context>
+    <context id="q-c" style-ref="string" class="string"><start>%(?:perl|Perl|[A-Za-z])?\{</start><end>\}</end><include><context ref="escape"/><context ref="nest-c"/></include></context>
+    <context id="q-a" style-ref="string" class="string"><start>%(?:perl|Perl|[A-Za-z])?&lt;</start><end>&gt;</end><include><context ref="escape"/><context ref="nest-a"/></include></context>
+    <context id="regex" style-ref="regex"><match>(?:^|(?&lt;=[=(,\[{!&amp;|?:;~]))\s*/(?![/*=\s])(?:\\.|[^/\\])+/[a-z]*</match></context>
+    <context id="method" style-ref="function"><match>(?&lt;!\.)\.[^\W\d]\w*!?</match></context>
+    <context id="control" style-ref="keyword"><match>\b(?:if|elsif|else|unless|while|until|for|foreach|given|when|case|default|loop|do|return|next|break|continue|try|catch|gather|take|with|orwith|goto|include|import|and|or|not|in|is)\b</match></context>
+    <context id="decl" style-ref="keyword"><match>\b(?:var|global|local|del|has|const|define|static|func|method|class|module|struct|subset|enum)\b</match></context>
+    <context id="builtin" style-ref="builtin"><match>\b(?:say|print|read|defined|die|warn|eval|assert|assert_eq|assert_ne)\b</match></context>
+    <context id="const" style-ref="constant"><match>\b(?:true|false|nil|null|Inf|NaN|Infi|NaNi|self|ARGV|ARGF|ENV|STDIN|STDOUT|STDERR|DATA|__FILE__|__LINE__|__DATE__|__TIME__)\b</match></context>
+    <context id="type" style-ref="type"><match>\b(?:File|FileHandle|Dir|DirHandle|Arr|Array|Pair|Vec|Vector|Matrix|Enumerator|Hash|Set|Bag|Str|String|Num|Number|Poly|Polynomial|PolyMod|PolynomialMod|Frac|Fraction|Mod|Gauss|Quadratic|Quaternion|Range|RangeStr|RangeString|RangeNum|RangeNumber|Complex|Math|Pipe|Ref|Socket|SocketHandle|Bool|Sys|Sig|Regex|Regexp|Time|Date|Perl|Sidef|Object|Parser|Block|Backtick|Lazy|LazyMethod|NamedParam)\b</match></context>
+    <context id="variable" style-ref="variable"><match>\$(?:\d+|[^\W\d]\w*|.)</match></context>
+    <context id="number" style-ref="number"><match>\b(?:0[xX][0-9A-Fa-f_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?[if]?)\b</match></context>
+    <context id="symbol" style-ref="constant"><match>(?&lt;![\w:)\]]):[^\W\d]\w*</match></context>
+    <context id="idiv" style-ref="operator"><match>//=?</match></context>
+    <context id="sidef"><include><context ref="emb"/><context ref="line-comment"/><context ref="block-comment"/><context ref="data"/><context ref="heredoc0"/><context ref="heredoc1"/><context ref="dq"/><context ref="sq"/><context ref="bq"/><context ref="re-r"/><context ref="qq-p"/><context ref="qq-s"/><context ref="qq-c"/><context ref="qq-a"/><context ref="q-p"/><context ref="q-s"/><context ref="q-c"/><context ref="q-a"/><context ref="regex"/><context ref="method"/><context ref="control"/><context ref="decl"/><context ref="builtin"/><context ref="const"/><context ref="type"/><context ref="variable"/><context ref="number"/><context ref="symbol"/><context ref="idiv"/></include></context>
+  </definitions>
+</language>

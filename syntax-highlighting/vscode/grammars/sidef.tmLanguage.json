@@ -1,0 +1,1955 @@
+{
+  "name": "Sidef",
+  "scopeName": "source.sidef",
+  "fileTypes": [
+    "sf"
+  ],
+  "firstLineMatch": "^#!.*\\bsidef\\b",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#heredoc"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#regex"
+    },
+    {
+      "include": "#declarations"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#names"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#identifiers"
+    },
+    {
+      "include": "#operators"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.block.sidef",
+          "begin": "/\\*",
+          "end": "\\*/"
+        },
+        {
+          "name": "comment.block.embedded.sidef",
+          "begin": "#`\\(",
+          "end": "\\)",
+          "patterns": [
+            {
+              "include": "#nest_round"
+            }
+          ]
+        },
+        {
+          "name": "comment.block.embedded.sidef",
+          "begin": "#`\\[",
+          "end": "\\]",
+          "patterns": [
+            {
+              "include": "#nest_square"
+            }
+          ]
+        },
+        {
+          "name": "comment.block.embedded.sidef",
+          "begin": "#`\\{",
+          "end": "\\}",
+          "patterns": [
+            {
+              "include": "#nest_curly"
+            }
+          ]
+        },
+        {
+          "name": "comment.block.documentation.sidef",
+          "begin": "^__(?:END|DATA)__\\b",
+          "end": "(?!)"
+        },
+        {
+          "name": "comment.line.number-sign.sidef",
+          "match": "#.*$"
+        }
+      ]
+    },
+    "nest_round": {
+      "patterns": [
+        {
+          "include": "#escape"
+        },
+        {
+          "begin": "\\(",
+          "end": "\\)",
+          "patterns": [
+            {
+              "include": "#nest_round"
+            }
+          ]
+        }
+      ]
+    },
+    "nest_square": {
+      "patterns": [
+        {
+          "include": "#escape"
+        },
+        {
+          "begin": "\\[",
+          "end": "\\]",
+          "patterns": [
+            {
+              "include": "#nest_square"
+            }
+          ]
+        }
+      ]
+    },
+    "nest_curly": {
+      "patterns": [
+        {
+          "include": "#escape"
+        },
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "patterns": [
+            {
+              "include": "#nest_curly"
+            }
+          ]
+        }
+      ]
+    },
+    "nest_angle": {
+      "patterns": [
+        {
+          "include": "#escape"
+        },
+        {
+          "begin": "<",
+          "end": ">",
+          "patterns": [
+            {
+              "include": "#nest_angle"
+            }
+          ]
+        }
+      ]
+    },
+    "escape": {
+      "name": "constant.character.escape.sidef",
+      "match": "\\\\(?:x\\{[0-9A-Fa-f]+\\}|x[0-9A-Fa-f]{1,2}|N\\{[^}]*\\}|.)"
+    },
+    "interpolation": {
+      "name": "meta.embedded.line.sidef",
+      "begin": "#\\{",
+      "end": "\\}",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.begin.sidef"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.end.sidef"
+        }
+      },
+      "contentName": "source.sidef",
+      "patterns": [
+        {
+          "name": "string.quoted.double.escaped.sidef",
+          "match": "\\\\\"(?:(?!\\\\\"|\\}).)*\\\\\""
+        },
+        {
+          "include": "#braces"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "braces": {
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [
+        {
+          "include": "#braces"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "heredoc": {
+      "patterns": [
+        {
+          "name": "string.unquoted.heredoc.sidef",
+          "begin": "(<<[-~])(')(\\w+)\\2(.*)$",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.definition.string.begin.sidef"
+            },
+            "3": {
+              "name": "entity.name.tag.heredoc.sidef"
+            },
+            "4": {
+              "name": "source.sidef",
+              "patterns": [
+                {
+                  "include": "$self"
+                }
+              ]
+            }
+          },
+          "end": "^\\s*(\\3)$",
+          "endCaptures": {
+            "1": {
+              "name": "entity.name.tag.heredoc.sidef"
+            }
+          },
+          "patterns": []
+        },
+        {
+          "name": "string.unquoted.heredoc.sidef",
+          "begin": "(?<![\\w)\\]}])(<<)(')(\\w+)\\2(.*)$",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.definition.string.begin.sidef"
+            },
+            "3": {
+              "name": "entity.name.tag.heredoc.sidef"
+            },
+            "4": {
+              "name": "source.sidef",
+              "patterns": [
+                {
+                  "include": "$self"
+                }
+              ]
+            }
+          },
+          "end": "^(\\3)$",
+          "endCaptures": {
+            "1": {
+              "name": "entity.name.tag.heredoc.sidef"
+            }
+          },
+          "patterns": []
+        },
+        {
+          "name": "string.unquoted.heredoc.sidef",
+          "begin": "(<<[-~])(\"?)(\\w+)\\2(.*)$",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.definition.string.begin.sidef"
+            },
+            "3": {
+              "name": "entity.name.tag.heredoc.sidef"
+            },
+            "4": {
+              "name": "source.sidef",
+              "patterns": [
+                {
+                  "include": "$self"
+                }
+              ]
+            }
+          },
+          "end": "^\\s*(\\3)$",
+          "endCaptures": {
+            "1": {
+              "name": "entity.name.tag.heredoc.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            },
+            {
+              "include": "#interpolation"
+            }
+          ]
+        },
+        {
+          "name": "string.unquoted.heredoc.sidef",
+          "begin": "(?<![\\w)\\]}])(<<)(\"?)([A-Z_]\\w*)\\2(.*)$",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.definition.string.begin.sidef"
+            },
+            "3": {
+              "name": "entity.name.tag.heredoc.sidef"
+            },
+            "4": {
+              "name": "source.sidef",
+              "patterns": [
+                {
+                  "include": "$self"
+                }
+              ]
+            }
+          },
+          "end": "^(\\3)$",
+          "endCaptures": {
+            "1": {
+              "name": "entity.name.tag.heredoc.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            },
+            {
+              "include": "#interpolation"
+            }
+          ]
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.sidef",
+          "begin": "\"",
+          "end": "\"",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            },
+            {
+              "include": "#interpolation"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.sidef",
+          "begin": "'",
+          "end": "'",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.typographic.double.sidef",
+          "begin": "[“„]",
+          "end": "[”“]",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            },
+            {
+              "include": "#interpolation"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.typographic.single.sidef",
+          "begin": "[‘‚]",
+          "end": "[’‘]",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.interpolated.backtick.sidef",
+          "begin": "`",
+          "end": "`",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            },
+            {
+              "include": "#interpolation"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])\\(",
+          "end": "\\)",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#nest_round"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])\\[",
+          "end": "\\]",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#nest_square"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])\\{",
+          "end": "\\}",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#nest_curly"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])<",
+          "end": ">",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#nest_angle"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])([^\\w\\s(\\[{<«»‹›„“‘‚〈《「『【〔⌈⌊❨⟦⟨⟪⦃⦅])",
+          "end": "\\1",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])«",
+          "end": "»",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])»",
+          "end": "«",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])‹",
+          "end": "›",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])›",
+          "end": "‹",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])„",
+          "end": "”",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])“",
+          "end": "”",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])‘",
+          "end": "’",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])‚",
+          "end": "’",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])〈",
+          "end": "〉",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])《",
+          "end": "》",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])「",
+          "end": "」",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])『",
+          "end": "』",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])【",
+          "end": "】",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])〔",
+          "end": "〕",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])⌈",
+          "end": "⌉",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])⌊",
+          "end": "⌋",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])❨",
+          "end": "❩",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])⟦",
+          "end": "⟧",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])⟨",
+          "end": "⟩",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])⟪",
+          "end": "⟫",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])⦃",
+          "end": "⦄",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:perl|[qfdpxbcgsSOwin])⦅",
+          "end": "⦆",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])\\(",
+          "end": "\\)",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#nest_round"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])\\[",
+          "end": "\\]",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#nest_square"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])\\{",
+          "end": "\\}",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#nest_curly"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])<",
+          "end": ">",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#nest_angle"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])([^\\w\\s(\\[{<«»‹›„“‘‚〈《「『【〔⌈⌊❨⟦⟨⟪⦃⦅])",
+          "end": "\\1",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])«",
+          "end": "»",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])»",
+          "end": "«",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])‹",
+          "end": "›",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])›",
+          "end": "‹",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])„",
+          "end": "”",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])“",
+          "end": "”",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])‘",
+          "end": "’",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])‚",
+          "end": "’",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])〈",
+          "end": "〉",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])《",
+          "end": "》",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])「",
+          "end": "」",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])『",
+          "end": "』",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])【",
+          "end": "】",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])〔",
+          "end": "〕",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])⌈",
+          "end": "⌉",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])⌊",
+          "end": "⌋",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])❨",
+          "end": "❩",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])⟦",
+          "end": "⟧",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])⟨",
+          "end": "⟩",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])⟪",
+          "end": "⟫",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])⦃",
+          "end": "⦄",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "%(?:Perl|[QFDPXBCGWvm])⦅",
+          "end": "⦆",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "(?<![\\w)\\]}] )(?<![\\w)\\]}])%\\(",
+          "end": "\\)",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#nest_round"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "(?<![\\w)\\]}] )(?<![\\w)\\]}])%\\[",
+          "end": "\\]",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#nest_square"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.percent.sidef",
+          "begin": "(?<![\\w)\\]}] )(?<![\\w)\\]}])%\\{",
+          "end": "\\}",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.sidef"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#nest_curly"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.other.word-list.sidef",
+          "match": "(?:^|(?<=[=(,\\[{!&|?:;~<>+*%\\-])|(?<=\\bif)|(?<=\\bor)|(?<=\\band)|(?<=\\bnot)|(?<=\\bin)|(?<=\\bwhen)|(?<=\\bcase)|(?<=\\bwhile)|(?<=\\bunless)|(?<=\\breturn)|(?<=\\bsay)|(?<=\\bprint))\\s*(<(?![<=>\\s-])[^<>]*(?<![\\s\\-=])>)",
+          "captures": {
+            "1": {
+              "name": "string.quoted.other.word-list.sidef"
+            }
+          }
+        },
+        {
+          "match": "(?:^|(?<=[=(,\\[{!&|?:;~<>+*%\\-])|(?<=\\bif)|(?<=\\bor)|(?<=\\band)|(?<=\\bnot)|(?<=\\bin)|(?<=\\bwhen)|(?<=\\bcase)|(?<=\\bwhile)|(?<=\\bunless)|(?<=\\breturn)|(?<=\\bsay)|(?<=\\bprint))\\s*(«(?![\\s=])[^«»]*(?<!\\s)»)(?![\\w(\\[$])",
+          "captures": {
+            "1": {
+              "name": "string.quoted.other.word-list.sidef"
+            }
+          }
+        }
+      ]
+    },
+    "regex": {
+      "patterns": [
+        {
+          "name": "string.regexp.percent.sidef",
+          "begin": "%r\\(",
+          "end": "\\)[msixpogcaludn]*",
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#nest_round"
+            }
+          ]
+        },
+        {
+          "name": "string.regexp.percent.sidef",
+          "begin": "%r\\[",
+          "end": "\\][msixpogcaludn]*",
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#nest_square"
+            }
+          ]
+        },
+        {
+          "name": "string.regexp.percent.sidef",
+          "begin": "%r\\{",
+          "end": "\\}[msixpogcaludn]*",
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#nest_curly"
+            }
+          ]
+        },
+        {
+          "name": "string.regexp.percent.sidef",
+          "begin": "%r<",
+          "end": ">[msixpogcaludn]*",
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#nest_angle"
+            }
+          ]
+        },
+        {
+          "name": "string.regexp.percent.sidef",
+          "begin": "%r([^\\w\\s(\\[{<])",
+          "end": "\\1[msixpogcaludn]*",
+          "patterns": [
+            {
+              "include": "#interpolation"
+            },
+            {
+              "include": "#escape"
+            }
+          ]
+        },
+        {
+          "match": "(?:^|(?<=[=(,\\[{!&|?:;~<>+*%\\-])|(?<=\\bif)|(?<=\\bor)|(?<=\\band)|(?<=\\bnot)|(?<=\\bin)|(?<=\\bwhen)|(?<=\\bcase)|(?<=\\bwhile)|(?<=\\bunless)|(?<=\\breturn)|(?<=\\bsay)|(?<=\\bprint))\\s*((/)(?![/*=\\s])(?:\\\\.|\\[(?:\\\\.|[^\\]\\\\])*\\]|[^/\\\\\\[])+(/)[msixpogcaludn]*)",
+          "captures": {
+            "1": {
+              "name": "string.regexp.classic.sidef"
+            },
+            "2": {
+              "name": "punctuation.definition.string.begin.sidef"
+            },
+            "3": {
+              "name": "punctuation.definition.string.end.sidef"
+            }
+          }
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.sidef",
+          "match": "\\b0[xX][0-9A-Fa-f_]+\\b"
+        },
+        {
+          "name": "constant.numeric.binary.sidef",
+          "match": "\\b0[bB][01_]+\\b"
+        },
+        {
+          "name": "constant.numeric.octal.sidef",
+          "match": "\\b0[oO][0-7_]+\\b"
+        },
+        {
+          "name": "constant.numeric.decimal.sidef",
+          "match": "(?<![\\w$])\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d[\\d_]*)?[if]?(?![A-Za-z_])"
+        },
+        {
+          "name": "constant.numeric.superscript.sidef",
+          "match": "[⁰¹²³⁴⁵⁶⁷⁸⁹]+"
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "(?<![.\\w])(func|method)\\b\\s*([^\\W\\d]\\w*(?:::\\w+)*!?)",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.function.sidef"
+            },
+            "2": {
+              "name": "entity.name.function.sidef"
+            }
+          }
+        },
+        {
+          "match": "(?<![.\\w])(method)\\b\\s+([^\\s\\w(){]+)(?=\\s*\\()",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.function.sidef"
+            },
+            "2": {
+              "name": "entity.name.function.operator.sidef"
+            }
+          }
+        },
+        {
+          "match": "(?<![.\\w])(class|module|struct|subset|enum)\\b\\s+([A-Za-z_]\\w*(?:::\\w+)*)(?:\\s*(<<?)\\s*([A-Za-z_]\\w*(?:::\\w+)*))?",
+          "captures": {
+            "1": {
+              "name": "keyword.declaration.type.sidef"
+            },
+            "2": {
+              "name": "entity.name.type.class.sidef"
+            },
+            "3": {
+              "name": "keyword.operator.inheritance.sidef"
+            },
+            "4": {
+              "name": "entity.other.inherited-class.sidef"
+            }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.sidef",
+          "match": "(?<![.\\w$])(?:if|elsif|else|unless|while|until|for|foreach|given|when|case|default|loop|do|return|next|break|continue|try|catch|gather|take|with|orwith|goto)\\b(?![?!:](?!:)|\\s*=>)"
+        },
+        {
+          "name": "keyword.control.import.sidef",
+          "match": "(?<![.\\w$])(?:include|import)\\b(?![?!:](?!:)|\\s*=>)"
+        },
+        {
+          "name": "keyword.declaration.sidef",
+          "match": "(?<![.\\w$])(?:var|global|local|del|has|const|define|static|func|method|class|module|struct|subset|enum)\\b(?![?!:](?!:)|\\s*=>)"
+        },
+        {
+          "name": "keyword.operator.logical.word.sidef",
+          "match": "(?<![.\\w$])(?:and|or|not|in|is)\\b(?![?!:](?!:)|\\s*=>)"
+        },
+        {
+          "name": "support.function.builtin.sidef",
+          "match": "(?<![.\\w$])(?:say|print|read|defined|die|warn|eval|assert|assert_eq|assert_ne)\\b(?![?!:](?!:)|\\s*=>)"
+        },
+        {
+          "name": "constant.language.sidef",
+          "match": "(?<![.\\w$])(?:true|false|nil|null|Inf|NaN|Infi|NaNi)\\b(?![?!:](?!:)|\\s*=>)|∞"
+        },
+        {
+          "name": "variable.language.sidef",
+          "match": "(?<![.\\w$])(?:self|ARGV|ARGF|ENV|STDIN|STDOUT|STDERR|DATA|__(?:FILE|LINE|DATE|TIME|MAIN|BLOCK|FUNC|FUNC_NAME|CLASS|CLASS_NAME|METHOD|METHOD_NAME|NAMESPACE|COMPILED|OPTIMIZED)__)\\b(?![?!:](?!:)|\\s*=>)"
+        },
+        {
+          "name": "support.class.sidef",
+          "match": "(?<![.\\w$])(?:File|FileHandle|Dir|DirHandle|Arr|Array|Pair|Vec|Vector|Matrix|Enumerator|Hash|Set|Bag|Str|String|Num|Number|Poly|Polynomial|PolyMod|PolynomialMod|Frac|Fraction|Mod|Gauss|Quadratic|Quaternion|Range|RangeStr|RangeString|RangeNum|RangeNumber|Complex|Math|Pipe|Ref|Socket|SocketHandle|Bool|Sys|Sig|Regex|Regexp|Time|Date|Perl|Sidef|Object|Parser|Block|Backtick|Lazy|LazyMethod|NamedParam)\\b"
+        }
+      ]
+    },
+    "names": {
+      "patterns": [
+        {
+          "match": "(?<!\\.)(\\.)(?!\\.)\\s*([^\\W\\d]\\w*!?)(?!=)",
+          "captures": {
+            "1": {
+              "name": "punctuation.accessor.sidef"
+            },
+            "2": {
+              "name": "entity.name.function.method.sidef"
+            }
+          }
+        },
+        {
+          "match": "(?<![\\w:)\\]}])(:)([^\\W\\d]\\w*)",
+          "captures": {
+            "1": {
+              "name": "punctuation.definition.constant.sidef"
+            },
+            "2": {
+              "name": "constant.other.symbol.sidef"
+            }
+          }
+        },
+        {
+          "match": "\\b([^\\W\\d]\\w*)(:)(?![:=])",
+          "captures": {
+            "1": {
+              "name": "constant.other.symbol.sidef"
+            },
+            "2": {
+              "name": "punctuation.separator.key-value.sidef"
+            }
+          }
+        },
+        {
+          "name": "variable.other.special.sidef",
+          "match": "\\$(?:\\^[A-Z]+|\\d+|[^\\W\\d]\\w*|[.?$|!\\\"\\\\@%~/&'`:;,\\[\\]()<>])"
+        }
+      ]
+    },
+    "identifiers": {
+      "patterns": [
+        {
+          "name": "variable.other.constant.sidef",
+          "match": "\\b[A-Z]\\w*\\b"
+        },
+        {
+          "name": "variable.other.sidef",
+          "match": "\\b[^\\W\\d]\\w*"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.integer-division.sidef",
+          "match": "//=?"
+        },
+        {
+          "name": "keyword.operator.comparison.sidef",
+          "match": "<=>|===|==|!=|=~|!~|~~|<=|>=|≤|≥|≠"
+        },
+        {
+          "name": "keyword.operator.arrow.sidef",
+          "match": "->|=>|→"
+        },
+        {
+          "name": "keyword.operator.range.sidef",
+          "match": "\\.\\.\\.|\\.\\.\\^|\\^\\.\\.|\\.\\."
+        },
+        {
+          "name": "keyword.operator.assignment.sidef",
+          "match": "(?:\\*\\*|<<|>>|&&|\\|\\||\\\\\\\\|:|[+\\-*/%&|^÷])?="
+        },
+        {
+          "name": "keyword.operator.logical.sidef",
+          "match": "&&|\\|\\||\\\\\\\\|!"
+        },
+        {
+          "name": "keyword.operator.sidef",
+          "match": "\\*\\*|\\+\\+|--|<<|>>|::|[+\\-*/%<>&|^~÷·√«»?:\\\\∘∀∂∈∉∋∌∖∪∩⊆⊇⊂⊃×]"
+        }
+      ]
+    }
+  }
+}
