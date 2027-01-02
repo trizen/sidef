@@ -2125,8 +2125,9 @@ sub parse_expr {
         if (/\G(?=assert|not\b|die\b|warn\b|eval\b|Parser\b)/) {
 
             # Assertions
-            if (/\G(assert(?:_(?:eq|ne))?+)\b\h*/gc) {
-                return $self->_parse_assert(code => $opt{code}, match => $1);
+            # The `\x01N\x01` marker is emitted only by the deparser, when `-O2` reparses the code
+            if (/\G(assert(?:_(?:eq|ne))?+)\b(?:\x01([0-9]+)\x01)?+\h*/gc) {
+                return $self->_parse_assert(code => $opt{code}, match => $1, location => $2, pos => $-[0]);
             }
 
             # Function-style `not(...)`: it is applied only on the parenthesized expression
@@ -2140,8 +2141,8 @@ sub parse_expr {
             }
 
             # die/warn
-            if (/\G(die|warn)\b\h*/gc) {
-                return $self->_parse_die_warn(code => $opt{code}, match => $1);
+            if (/\G(die|warn)\b(?:\x01([0-9]+)\x01)?+\h*/gc) {
+                return $self->_parse_die_warn(code => $opt{code}, match => $1, location => $2);
             }
 
             # Eval keyword
@@ -2651,16 +2652,26 @@ sub _parse_assert {
     local *_ = $opt{code};
 
     my $action = $opt{match};
+    my $line   = $self->{line};    # the line where the assertion begins
+    my $arg    = $self->_parse_arg_or_obj(code => $opt{code});
 
-    my $arg = $self->_parse_arg_or_obj(code => $opt{code});
+    # The original location of the assertion (when the code was reparsed by `-O2`)
+    my $location = defined($opt{location}) ? $self->{locations}[$opt{location}] : undef;
+
+    # The source code of the assertion, on a single line
+    if (not defined $location) {
+        my $source = substr($_, $opt{pos}, pos($_) - $opt{pos});
+        $source =~ s/\h*\R\s*/ /g;
+        $source =~ s/\s+\z//;
+        $location = {source => $source, line => $line, file => $self->{file_name}};
+    }
 
     return
       bless(
             {
-             arg  => $arg,
-             act  => $action,
-             line => $self->{line},
-             file => $self->{file_name},
+             %$location,
+             arg => $arg,
+             act => $action,
             },
             'Sidef::Meta::Assert'
            );
@@ -2692,14 +2703,17 @@ sub _parse_die_warn {
 
     my $action = $opt{match};
 
+    # The original location of the keyword (when the code was reparsed by `-O2`)
+    my $location = defined($opt{location}) ? $self->{locations}[$opt{location}] : undef;
+    $location //= {line => $self->{line}, file => $self->{file_name}};
+
     my $arg = $self->_parse_arg_or_obj(code => $opt{code});
 
     return
       bless(
             {
-             arg  => $arg,
-             line => $self->{line},
-             file => $self->{file_name},
+             %$location,
+             arg => $arg,
             },
             $action eq 'die'
             ? "Sidef::Meta::Error"

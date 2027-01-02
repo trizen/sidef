@@ -930,13 +930,30 @@ sub _h_data {
     return ('DATA', P_ATOM);
 }
 
-# Keyword followed by parenthesized arguments: die(...), warn(...), eval(...), assert(...)
+# Keyword followed by parenthesized arguments: eval(...)
 sub _h_keyword_args {
-    my ($keyword, $field, $use_keyword_field) = @_;
+    my ($keyword, $field) = @_;
     return sub {
         my ($self, $obj) = @_;
-        my $word = $use_keyword_field ? $obj->{$use_keyword_field} : $keyword;
-        ($word . '(' . $self->_args_code($obj->{$field}) . ')', P_ATOM);
+        ($keyword . '(' . $self->_args_code($obj->{$field}) . ')', P_ATOM);
+    };
+}
+
+# die(...), warn(...) and assert*(...), which remember their location in the source code
+sub _h_located {
+    my ($keyword) = @_;
+    return sub {
+        my ($self, $obj) = @_;
+
+        my $word = $keyword // $obj->{act};
+
+        # Used by `-O2`: preserve the original location, across the reparsing of the code
+        if (defined(my $locations = $self->{locations})) {
+            push @$locations, {map { ($_ => $obj->{$_}) } grep { exists $obj->{$_} } qw(source line file)};
+            $word .= "\x01$#{$locations}\x01";
+        }
+
+        ($word . '(' . $self->_args_code($obj->{arg}) . ')', P_ATOM);
     };
 }
 
@@ -1044,9 +1061,9 @@ my %HANDLER;
             ("::$obj->{name}(" . $self->_args_code($obj->{expr}) . ')', P_ATOM);
         },
 
-        'Sidef::Meta::Assert'  => _h_keyword_args(undef,  'arg', 'act'),
-        'Sidef::Meta::Error'   => _h_keyword_args('die',  'arg'),
-        'Sidef::Meta::Warning' => _h_keyword_args('warn', 'arg'),
+        'Sidef::Meta::Assert'  => _h_located(undef),
+        'Sidef::Meta::Error'   => _h_located('die'),
+        'Sidef::Meta::Warning' => _h_located('warn'),
         'Sidef::Eval::Eval'    => _h_keyword_args('eval', 'expr'),
 
         'Sidef::Meta::Module'     => \&_h_module,

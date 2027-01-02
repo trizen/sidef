@@ -68,14 +68,16 @@ package Sidef {
 
             # Deparse the AST into code, then parse the code again.
             if ($level >= 2) {
+                my @locations;    # the source locations of `die`, `warn` and `assert*`
+
                 my $sidef = Sidef->new(
                                        opt        => $self->{opt},
                                        name       => $self->{name},
-                                       parser_opt => $self->{parser_opt},
+                                       parser_opt => {%{$self->{parser_opt} // {}}, locations => \@locations},
                                       );
 
                 local $sidef->{opt}{O} = 1;
-                return $sidef->parse_code($self->compile_ast($ast, 'Sidef'));
+                return $sidef->parse_code($self->compile_ast($ast, 'Sidef', locations => \@locations));
             }
         }
 
@@ -341,7 +343,7 @@ package Sidef {
     }
 
     sub compile_ast {
-        my ($self, $ast, $lang) = @_;
+        my ($self, $ast, $lang, %opts) = @_;
 
         $lang //= 'Sidef';
 
@@ -350,7 +352,8 @@ package Sidef {
 
         require $pm;
         $self->{$lang}{deparser} = $module->new(opt              => $self->{opt},
-                                                environment_name => $self->{environment_name} // '',);
+                                                environment_name => $self->{environment_name} // '',
+                                                %opts);
 
         scalar $self->{$lang}{deparser}->deparse($ast);
     }

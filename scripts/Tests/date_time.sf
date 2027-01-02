@@ -45,8 +45,8 @@ assert(dates[-1] == dates[-1])
 assert(dates[0] != dates[-1])
 assert(dates[-1] != dates[0])
 
-assert_ne(!(dates[0] != dates[-1]))
-assert_ne(!(dates[-1] != dates[0]))
+assert_ne(dates[0], dates[-1])
+assert_ne(dates[-1], dates[0])
 
 assert(!(dates[0] == dates[-1]))
 assert(!(dates[-1] == dates[0]))

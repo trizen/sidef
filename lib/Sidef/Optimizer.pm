@@ -2,7 +2,7 @@ package Sidef::Optimizer;
 
 use utf8;
 use 5.016;
-use Scalar::Util qw(refaddr);
+use Scalar::Util qw(refaddr reftype);
 
 use constant {
               STRING        => 'Sidef::Types::String::String',
@@ -1254,6 +1254,28 @@ my %rules = (
     ),
 );
 
+# Returns true when the given value depends on the floating-point precision, which can be changed
+# at run-time (`Num!PREC = ...`): floating-point and complex numbers (Math::MPFR and Math::MPC), and
+# also the containers that hold them. Non-integer rationals are exact, but their string representation
+# depends on the precision too, therefore they are included when `$rationals` is true.
+sub _depends_on_precision {
+    my ($value, $rationals) = @_;
+
+    if (ref($value) eq NUMBER) {
+        my $ref = ref($$value);
+        return 1 if $ref eq 'Math::MPFR' or $ref eq 'Math::MPC';
+        return ($rationals and $ref eq 'Math::GMPq' and !Math::GMPq::Rmpq_integer_p($$value));
+    }
+
+    my $type = reftype($value) // return 0;
+
+    foreach my $item ($type eq 'ARRAY' ? @$value : $type eq 'HASH' ? values(%$value) : ()) {
+        return 1 if _depends_on_precision($item, $rationals);
+    }
+
+    return 0;
+}
+
 my %addr;
 
 sub new {
@@ -1566,13 +1588,21 @@ sub optimize_expr {
                                 }
                             }
 
-                            if ($ok) {
-                                if (exists $dt_table{$ref_obj}) {
-                                    $obj->{self} = $dt_table{$ref_obj};
+                            my @inputs = ($obj->{self}, @args);
+
+                            if ($ok and !grep { _depends_on_precision($_) } @inputs) {
+                                my $invocant = exists($dt_table{$ref_obj}) ? $dt_table{$ref_obj} : $obj->{self};
+                                my $result   = $invocant->$code(@args);
+
+                                # A string computed from a rational number also depends on the precision
+                                my $inexact = _depends_on_precision($result)
+                                  || (ref($result) eq STRING and grep { _depends_on_precision($_, 1) } @inputs);
+
+                                if (!$inexact) {
+                                    $obj->{self} = $result;
+                                    $ref_obj     = ref($result);
+                                    $optimized   = 1;
                                 }
-                                $obj->{self} = $obj->{self}->$code(@args);
-                                $ref_obj     = ref($obj->{self});
-                                $optimized   = 1;
                             }
                         }
                     }

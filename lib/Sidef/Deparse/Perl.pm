@@ -1805,33 +1805,44 @@ sub _node_assert {
     my ($self, $obj) = @_;
 
     my $id   = $self->_id($obj);
+    my $act  = $obj->{act};
     my @args = $self->deparse_script($obj->{arg});
-    my $at   = "at \Q$obj->{file}\E line $obj->{line}";
 
-    if ($obj->{act} eq 'assert') {
-        @args > 2 and die "[ERROR] Incorrect number of arguments for $obj->{act}() $at (expected 1 or 2 arguments)\n";
-        my $msg = $args[1] // 'undef';
-        return
-            qq~do{my \$a$id = do{$args[0]}; ~
-          . qq~\$a$id or CORE::die((do{$msg} // "$obj->{act}(\$a$id)") . " failed ~
-          . qq~at \Q$obj->{file}\E line $obj->{line}\\n")}~;
+    my ($min, $max) = $act eq 'assert' ? (1, 2) : (2, 3);
+
+    if (@args < $min or @args > $max) {
+        die "[ERROR] Incorrect number of arguments for $act() at $obj->{file} line $obj->{line} "
+          . "(expected $min or $max arguments)\n";
     }
 
-    if ($obj->{act} eq 'assert_eq' or $obj->{act} eq 'assert_ne') {
-        @args > 3 and die "[ERROR] Incorrect number of arguments for $obj->{act}() $at (expected 2 or 3 arguments)\n";
-        return
-            "do{"
-          . "my \$a$id = do{$args[0]};"
-          . "my \$b$id = do{$args[1]};"
-          . ($obj->{act} eq 'assert_ne' ? qq{!(\$a$id eq \$b$id)} : qq{\$a$id eq \$b$id})
-          . qq~ or CORE::die((~
-          . (defined($args[2]) ? "do{$args[2]}" : "undef")
-          . qq~// ('$obj->{act}('.~
-          . qq~join(', ',map{(ref(\$_) && UNIVERSAL::can(\$_,'dump')) ? \$_->dump : \$_}(\$a$id, \$b$id)) . ')'))~
-          . qq~." failed at \Q$obj->{file}\E line $obj->{line}\\n")}~;
-    }
+    my $header = $self->_dump_string("$obj->{source} failed at $obj->{file} line $obj->{line}\n");
 
-    return '';
+    # The optional message is evaluated only when the assertion fails
+    my $message =
+      defined($args[$min])
+      ? qq~do{my \$m$id = do{$args[$min]}; defined(\$m$id) ? "  message: " . \$m$id . "\\n" : ""}~
+      : q{""};
+
+    my @names  = map { "\$$_$id" } (qw(a b))[0 .. $min - 1];
+    my @labels = $act eq 'assert' ? ('value') : ('left', 'right');
+
+    my $values = join(
+        ' . ',
+        map {
+            my $label = sprintf('  %-9s', "$labels[$_]:");
+            qq~"$label" . (!defined($names[$_]) ? "nil" : ref($names[$_]) && UNIVERSAL::can($names[$_], "dump") ? $names[$_]\->dump : $names[$_]) . "\\n"~
+        } 0 .. $#names
+    );
+
+    my $test =
+        $act eq 'assert'    ? $names[0]
+      : $act eq 'assert_eq' ? "$names[0] eq $names[1]"
+      :                       "!($names[0] eq $names[1])";
+
+    return
+        'do{'
+      . join('', map { "my $names[$_] = do{$args[$_]};" } 0 .. $#names)
+      . "$test or CORE::die($header . $message . $values)}";
 }
 
 sub _node_error {

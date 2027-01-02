@@ -1212,6 +1212,7 @@ t/05-trigonometry.t
 t/accumulator_factory.t
 t/accumulator_factory_oo.t
 t/ackermann_function.t
+t/assert.t
 t/bernoulli_numbers_rec.t
 t/best_shuffle.t
 t/class_features.t
