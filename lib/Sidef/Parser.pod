@@ -2,7 +2,7 @@
 
 =head1 NAME
 
-Sidef::Parser - Parser for the Sidef programming language
+Sidef::Parser - Recursive-descent parser for the Sidef programming language
 
 =head1 SYNOPSIS
 
@@ -14,496 +14,550 @@ Sidef::Parser - Parser for the Sidef programming language
     );
 
     my $code = 'say "Hello, World!"';
-    my $ast = $parser->parse_script(code => \$code);
+    my $ast  = $parser->parse_script(code => \$code);
 
 =head1 DESCRIPTION
 
-C<Sidef::Parser> is the main parser for the Sidef programming language. It performs lexical analysis and syntactic parsing of Sidef source code, generating an Abstract Syntax Tree (AST) that can be executed or compiled.
+C<Sidef::Parser> parses Sidef source code into an Abstract Syntax Tree (AST) of
+nested hash references and objects, consumed by the deparsers
+(L<Sidef::Deparse::Sidef> and L<Sidef::Deparse::Perl>).
 
-The parser handles:
+Parsing is organized into four layers, from highest to lowest:
 
 =over 4
 
-=item * Variable declarations and scoping
+=item 1. B<parse_script> - sequences of statements until EOF or a closing delimiter
 
-=item * Function and method definitions
+=item 2. B<parse_obj> - expressions with operator precedence (C<parse_operand> + C<parse_infix>)
 
-=item * Class and module declarations
+=item 3. B<parse_operand> - a term with prefix operators, control-flow headers, calls, indexing, and postfix operators
 
-=item * Operators and expressions, with operator precedence (see L</OPERATOR PRECEDENCE>)
-
-=item * Control flow structures
-
-=item * String interpolation and special literals
-
-=item * Regex patterns
-
-=item * Block constructs
+=item 4. B<parse_expr> - a single term (literals, quote operators, declarations, variables, keywords)
 
 =back
 
-=head1 METHODS
+Unless noted otherwise, parsing methods take C<< code => \$code >> (a scalar
+reference) and advance C<pos($code)> in place. Syntax errors call
+C<fatal_error()>.
 
-=head2 Constructor
+=head1 CONSTRUCTOR
 
-=head3 new
+=head2 new
 
     my $parser = Sidef::Parser->new(%options);
 
-Creates a new parser instance. Accepts the following optional parameters:
+Creates a new parser instance. Common options:
 
 =over 4
 
-=item * C<line> - Starting line number (default: 1)
+=item * C<line> - Starting line number (default: C<1>).
 
-=item * C<inc> - Array reference of include paths
+=item * C<inc> - Array reference of include search directories (default: C<[]>).
 
-=item * C<class> - Current namespace (default: 'main')
+=item * C<class> - Current namespace (default: C<'main'>).
 
-=item * C<file_name> - Name of file being parsed (default: '-')
+=item * C<file_name> - Name of the file being parsed (default: C<'-'>).
 
-=item * C<script_name> - Name of main script (default: '-')
+=item * C<script_name> - Name of the main script (default: C<'-'>).
 
-=item * C<interactive> - Boolean flag for interactive mode
+=item * C<interactive> - Enable REPL mode: errors throw C<Sidef::Parser::Error> objects with an C<incomplete> flag, history references (C<#1>, C<#-1>) are recognized, and unused-variable warnings are suppressed.
 
-=item * C<eval_mode> - Boolean flag for eval mode
+=item * C<eval_mode> - Enable C<eval> mode (disables unused-variable warnings and bypasses the C<frozen> cache).
+
+=item * C<repl_globals> - When combined with top-level context (outside blocks, parentheses, brackets, and classes), turns C<var>, C<define>, C<const>, and C<static> declarations into C<global> variables.
+
+=item * C<opt> - Hash reference of CLI flags consulted during parsing (C<w> for redeclaration warnings, C<k> for informational notices, C<c> / C<R> for C<__COMPILED__>, C<O> for C<__OPTIMIZED__>).
+
+=item * C<locations> - Array reference of original source locations used when reparsing C<-O2> deparser output for C<assert>, C<die>, and C<warn>.
+
+=item * C<frozen> - Hash reference used under C<-c> to cache compile-time values (resolved paths, included file contents, C<__DATE__>, C<__TIME__>).
 
 =back
 
-=head2 Core Parsing Methods
+Any of the internal lookup tables and compiled regexes listed under
+L</CONFIGURATION AND INTERNAL STATE> may also be overridden via C<%options>.
 
-=head3 parse_script
+=head1 PARSING METHODS
+
+=head2 parse_script
 
     my $ast = $parser->parse_script(code => \$code);
 
-Parses a complete Sidef script and returns the Abstract Syntax Tree. This is the main entry point for parsing.
+Parses a sequence of statements (including C<@:label> labels and C<;>, C<,>,
+or C<< => >> separators) as full expressions at C<PREC_ARROW> precedence until
+end of input or a closing C<]>, C<}>, or C<)>. At EOF, checks for
+unterminated here-documents and calls C<check_declarations()>.
 
-Parameters:
+Returns a hash reference mapping namespaces to statement lists.
 
-=over 4
+=head2 parse_obj
 
-=item * C<code> - Reference to string containing Sidef code
+    my $expr = $parser->parse_obj(code => \$code, %options);
 
-=back
-
-Returns: AST structure (typically a hash reference)
-
-=head3 parse_expr
-
-    my $expr = $parser->parse_expr(code => \$code);
-
-Parses a single expression. Handles literals, variables, operators, function calls, and other expression forms.
-
-=head3 parse_obj
-
-    my $obj = $parser->parse_obj(code => \$code, %options);
-
-Parses an object or value with optional method calls and operators.
-
-Options:
+Parses an operand followed by infix, postfix, ternary, arrow, and keyword
+operators using precedence climbing. Returns C<undef> if no operand starts at
+the current position.
 
 =over 4
 
-=item * C<multiline> - Allow multiline expressions
+=item * C<multiline> - Allow leading newlines before the operand.
 
-=item * C<prec> - The minimum precedence of the operators that are consumed (see L</OPERATOR PRECEDENCE>)
+=item * C<prec> - Minimum operator precedence to consume (default: C<PREC_ASSIGN>, i.e. C<50>). Statement-level parsing passes C<PREC_ARROW> (C<5>) to allow C<and>, C<or>, statement modifiers, unattached postfix operators, and C<< -> >> calls.
 
 =back
 
-=head3 parse_operand
+=head2 parse_operand
 
-    my ($expr, $is_prefix) = $parser->parse_operand(code => \$code, %options);
+    my $struct            = $parser->parse_operand(code => \$code, %options);
+    my ($struct, $is_pre) = $parser->parse_operand(code => \$code, %options);
 
-Parses an operand: a term with its prefix operator or control-flow keyword, followed by its calls, indices and method calls. It doesn't consume any infix operators.
+Parses a single term via C<parse_expr()>, C<for ... in ...> loops, prefix
+operators and control-flow headers, and trailing postfix chains (method calls,
+object calls, C<do { ... } while/until>, indexing, and attached postfix
+operators). Does not consume infix operators.
 
-=head3 parse_infix
+Accepts C<multiline>. In list context, also returns a boolean indicating
+whether the result came from a prefix-operator call (so C<parse_infix()> can
+wrap it as a new operand).
 
-    my $expr = $parser->parse_infix(code => \$code, struct => $expr, prec => $prec);
+=head2 parse_infix
 
-Parses the infix operators that follow an operand, using precedence climbing.
+    my $expr = $parser->parse_infix(
+        code   => \$code,
+        struct => $struct,
+        wrap   => $is_pre,
+        prec   => $min_prec,
+    );
 
-=head3 parse_block
+Consumes infix operators, chained comparisons, ternary C<?:>, arrow calls
+(C<< -> >>), keyword operators (C<if>, C<unless>, C<while>, C<until>, C<and>,
+C<or>), and postfix hyper-operators (including empty-argument forms like
+C<x »name»()>) following C<$struct>. C<prec> defaults to C<PREC_ASSIGN>
+(C<50>). Returns immediately if C<< $min_prec >= PREC_OPERAND >>.
+
+=head2 parse_expr
+
+    my $term                     = $parser->parse_expr(code => \$code);
+    my ($obj, $has_arg, $lexeme) = $parser->parse_expr(code => \$code);
+
+Parses a single term: whitespace/comments, REPL history references, numbers,
+quote operators, parenthesized expressions, blocks, array literals, bareword
+strings and C<NamedParam> pairs, declarations, control-flow/prefix keywords,
+implicit C<.method> calls on C<_>, prefix C<::method> calls, regex literals,
+class variables (C<Class!var>), static objects, magic/context constants,
+here-documents, and variable accesses.
+
+When matching a prefix operator or control-flow keyword from C<prefix_obj_re>,
+returns a 3-element list C<($obj, 1, $matched_text)>. Setting
+C<< $parser->{no_fast_path} >> skips the decimal/identifier fast paths; setting
+C<< $parser->{no_pair_op} >> suppresses C<name: value> parsing.
+
+=head2 parse_methods
+
+    my $calls = $parser->parse_methods(code => \$code, arrow => $bool);
+
+Parses a chain of method calls (C<.name>, C<.name(...)>, C<.name{...}>,
+C<.+ expr>, and backslash line continuations). With C<< arrow => 1 >>, the
+first method name does not require a leading dot. Operator method calls parse
+their right-hand operand at C<PREC_BITOR> precedence. Returns an array
+reference of call hashes.
+
+=head2 parse_suffixes
+
+    my $indexed = $parser->parse_suffixes(code => \$code, struct => $struct);
+
+Consumes trailing hash lookups (C<{...}>), array subscripts (C<[...]>), and
+object calls (C<(...)>) attached to the current node in C<$struct>, wrapping
+the node as needed. Returns true if one or more C<{...}> or C<[...]> lookups
+were parsed.
+
+=head2 append_method
+
+    $parser->append_method(
+        array   => \@calls,
+        method  => $name,
+        op_type => $type,
+        arg     => $arg_hash,
+    );
+
+Appends a method or hyper-operator call (mapped through C<hyper_ops>) to
+C<array>. Includes C<arg> when it is non-empty or when C<method> matches
+C<operators_re>.
+
+=head2 parse_arg
+
+    my $ast = $parser->parse_arg(code => \$code);
+
+Parses a parenthesized expression or argument list C<(...)>.
+
+=head2 parse_array
+
+    my $ast = $parser->parse_array(code => \$code);
+
+Parses bracketed contents C<[...]>.
+
+=head2 parse_lookup
+
+    my $ast = $parser->parse_lookup(code => \$code);
+
+Parses a curly-bracketed hash lookup C<{...}>.
+
+=head2 parse_block
 
     my $block = $parser->parse_block(code => \$code, %options);
 
-Parses a code block enclosed in braces C<{...}>.
-
-Options:
+Parses a code block C<{...}> into a C<Sidef::Types::Block::BlockInit> object.
+Returns nothing if neither C<{> nor C<no_brace> applies.
 
 =over 4
 
-=item * C<with_vars> - Include variable declarations
+=item * C<topic_var> - Declares the topic variable C<_> when no C<|...|>-delimited signature is present (also allows a signature).
 
-=item * C<topic_var> - Create topic variable (C<_>)
+=item * C<with_vars> - Parses an optional C<|...|>-delimited parameter list into C<init_vars>.
 
-=item * C<is_module> - Block is a module definition
+=item * C<is_module> / C<prev_class> - Allocates the block's lexical scope under C<prev_class> instead of the current namespace.
 
-=item * C<prev_class> - Previous class context
+=item * C<init_code> - Scalar reference containing parameters to parse instead of reading a signature from C<code>.
 
-=item * C<init_code> - The parameters of the block are parsed from this string (a reference), instead of being parsed from the code
-
-=item * C<no_brace> - The opening curly bracket was already consumed (the position of the bracket)
+=item * C<no_brace> - Position of an opening C<{> that has already been consumed.
 
 =back
 
-=head3 parse_arg
+=head1 DECLARATION AND SYMBOL TABLE METHODS
 
-    my $arg = $parser->parse_arg(code => \$code);
-
-Parses arguments enclosed in parentheses C<(...)>.
-
-=head3 parse_array
-
-    my $array = $parser->parse_array(code => \$code);
-
-Parses array literals enclosed in brackets C<[...]>.
-
-=head2 Variable and Declaration Parsing
-
-=head3 parse_init_vars
+=head2 parse_init_vars
 
     my $vars = $parser->parse_init_vars(code => \$code, %options);
 
-Parses variable declarations with optional initialization and type annotations.
-
-Options:
-
-=over 4
-
-=item * C<type> - Declaration type ('var', 'global', 'const', 'static', 'del', 'has')
-
-=item * C<private> - Private declaration (not added to symbol table)
-
-=item * C<params> - Parsing function/method parameters
-
-=item * C<callback> - Callback function for each variable
-
-=item * C<ignore_delim> - Hash of delimiters to ignore
-
-=back
-
-=head3 get_init_vars
-
-    my $vars = $parser->get_init_vars(code => \$code, %options);
-
-Similar to C<parse_init_vars> but returns string representations instead of objects.
-
-Options:
+Parses a declaration list (types, subsets, C<where> expressions/blocks,
+slurpy C<*> / C<:> parameters, and default values separated by C<=>, C<:>, or
+C<< => >>) and returns an array reference of C<Sidef::Variable::Variable>
+objects. Unnamed typed parameters receive synthetic names C<__ANON__N>.
 
 =over 4
 
-=item * C<with_vals> - Include values in output
+=item * C<type> - Declaration kind (C<'var'>, C<'global'>, C<'const'>, C<'static'>, C<'define'>, C<'del'>, or C<'has'>).
 
-=item * C<type> - Declaration type
+=item * C<params> - Parameter-list rules: forbids duplicate non-C<_> names and forbids parameters after a slurpy parameter.
+
+=item * C<private> - Do not insert declarations into the symbol table.
+
+=item * C<scoped> - When C<private> is true, temporarily exposes each entry to subsequent parameter defaults, then removes it after the list closes.
+
+=item * C<callback> - Code reference invoked with each C<Sidef::Variable::Variable> object.
+
+=item * C<ignore_delim> - Hash reference of delimiter characters forwarded to C<parse_delim()>.
 
 =back
 
-=head3 find_var
+=head2 get_init_vars
 
-    my $var = $parser->find_var($var_name, $class_name);
-    my ($var, $is_lexical) = $parser->find_var($var_name, $class_name);
+    my $names = $parser->get_init_vars(code => \$code, %options);
 
-Looks up a variable in the symbol table by name and class.
+Like C<parse_init_vars()>, but returns an array reference of declaration
+strings rather than objects. Accepts C<with_vals>, C<type>, and
+C<ignore_delim>.
 
-In scalar context, returns the variable hash or undef. In list context, returns the variable hash and a boolean indicating if it's lexical.
+=head2 find_var
 
-=head2 String and Literal Parsing
+    my $entry                 = $parser->find_var($var_name, $class);
+    my ($entry, $in_current)  = $parser->find_var($var_name, $class);
 
-=head3 get_quoted_string
+Looks up C<$var_name> in namespace C<$class>, starting in the current scope
+and walking C<ref_vars_refs> from nearest to farthest (short-circuited via
+C<seen_names>).
+
+In scalar context, returns the symbol-table hash entry or nothing. In list
+context, also returns C<1> if found in the current scope or C<0> if found in an
+enclosing scope.
+
+=head2 get_name_and_class
+
+    my ($name, $class) = $parser->get_name_and_class($var_name);
+
+Splits a possibly qualified name on the last C<::>. Unqualified names use
+C<< $parser->{class} >>; C<undef> returns C<('', $parser->{class})>.
+
+=head2 check_declarations
+
+    $parser->check_declarations($vars_hash);
+
+Recursively checks C<< $vars_hash->{main} >> and warns about entries with
+C<< count == 0 >>, skipping C<class>, C<func>, C<method>, C<global>, C<del>,
+C<self>, empty names, and names beginning with C<_>. Disabled when
+C<interactive> or C<eval_mode> is true.
+
+=head1 LEXING AND STRING HELPERS
+
+=head2 parse_whitespace
+
+    my $found = $parser->parse_whitespace(code => \$code, %options);
+
+Skips horizontal whitespace, line endings, zero-width spaces (C<U+200B>),
+one-line comments (C<#...>), embedded comments (C<#`(...)>), and C-style
+comments (C</* ... */>). Whenever a line ending is crossed, consumes any
+queued here-document bodies from C<< $parser->{EOT} >>.
+
+With C<< history_refs => 1 >> (or non-zero), stops before REPL history
+references (C<#1>, C<#-1>). Returns C<1> if anything was consumed, otherwise
+nothing.
+
+=head2 backtrack_whitespace
+
+    $parser->backtrack_whitespace(code => \$code);
+
+Moves C<pos($$code)> backwards across trailing horizontal whitespace and at
+most one line terminator (decrementing C<line> if crossed).
+
+=head2 get_quoted_string
 
     my $string = $parser->get_quoted_string(code => \$code, %options);
 
-Extracts a quoted string with support for various delimiter pairs.
-
-Options:
+Extracts a delimited string starting with any single character (including
+C<\...\,> literal backslash delimiters) or any paired delimiter in
+C<delim_pairs>.
 
 =over 4
 
-=item * C<no_count_line> - Don't count newlines in the string
+=item * C<interpolate> - Tracks nested C<#{...}> blocks (and strings inside them) so embedded delimiters do not prematurely terminate the outer string.
+
+=item * C<no_count_line> - Do not increment C<line> for newlines inside the string.
 
 =back
 
-Supports delimiters: C<'...'>, C<"...">, C<(...)>, C<[...]>, C<{...}>, and many Unicode paired delimiters.
-
-=head3 get_quoted_words
+=head2 get_quoted_words
 
     my $words = $parser->get_quoted_words(code => \$code);
 
-Parses space-separated quoted words, returning an array reference.
+Extracts whitespace-separated tokens from a quoted string (with
+C<no_count_line>) and returns an array reference. Unescapes C<\#> to C<#>.
 
-=head3 get_method_name
+=head2 get_method_name
 
-    my ($method, $takes_arg, $type) = $parser->get_method_name(code => \$code);
+    my ($method, $req_arg, $op_type) = $parser->get_method_name(code => \$code);
 
-Extracts a method or operator name from the input.
-
+Skips whitespace and reads a method or operator name after a dot or arrow.
 Returns:
 
 =over 4
 
-=item 1. Method/operator name (or hashref for expression-based names)
+=item 1. Method/operator string (or C<< { self => $obj } >> for expression-based method names, or C<undef>).
 
-=item 2. Boolean indicating if operator requires an argument
+=item 2. Boolean indicating whether the operator requires a right-side operand.
 
-=item 3. Operator type (from hyper_ops hash, or 'op', or empty string)
-
-=back
-
-=head2 Whitespace and Comment Handling
-
-=head3 parse_whitespace
-
-    my $found = $parser->parse_whitespace(code => \$code);
-
-Skips whitespace, comments, and handles here-documents. Returns true if whitespace was found.
-
-Handles:
-
-=over 4
-
-=item * Horizontal and vertical whitespace
-
-=item * Single-line comments (C<#...>)
-
-=item * Multi-line C-style comments (C</* ... */>)
-
-=item * Embedded comments (C<#`(...)>)
-
-=item * Here-documents (C<<EOF>, C<<'EOF'>, C<<<-EOF>)
-
-=item * Zero-width spaces
+=item 3. Operator type: a key from C<hyper_ops>, C<'op'>, or C<''>.
 
 =back
 
-=head3 backtrack_whitespace
+Superscript digits (C<⁰>..C<⁹>) return C<('**', 1, 'op')>.
 
-    $parser->backtrack_whitespace(code => \$code);
+=head2 parse_delim
 
-Moves the position backwards past any trailing whitespace that was just parsed.
+    my $end_delim = $parser->parse_delim(code => \$code, ignore_delim => \%skip);
 
-=head2 Helper Methods
+Matches an opening delimiter from C<|> or the keys of C<delim_pairs> (omitting
+any keys in C<ignore_delim>), skips trailing whitespace, and returns the
+corresponding closing delimiter (or C<undef>).
 
-=head3 parse_delim
+=head1 ERROR HANDLING AND STATE
 
-    my $end_delim = $parser->parse_delim(code => \$code, %options);
-
-Parses a delimiter and returns its corresponding closing delimiter.
-
-Options:
-
-=over 4
-
-=item * C<ignore_delim> - Hash of delimiters to ignore
-
-=back
-
-=head3 get_name_and_class
-
-    my ($name, $class) = $parser->get_name_and_class($var_name);
-
-Splits a potentially qualified variable name into name and class components.
-
-Examples:
-
-    'foo'       => ('foo', 'main')
-    'Foo::bar'  => ('bar', 'Foo')
-
-=head3 check_declarations
-
-    $parser->check_declarations($vars_hash);
-
-Checks variable declarations for unused variables and generates warnings (except in interactive/eval mode).
-
-=head2 Error Handling
-
-=head3 fatal_error
+=head2 fatal_error
 
     $parser->fatal_error(
-        error  => "Error message",
-        reason => "Additional context",
-        code   => $code,
-        pos    => $position,
-        line   => $line_number,
-        var    => $var_name,
-        hint   => "A suggestion",
+        code       => $code,      # plain string, NOT a reference
+        pos        => $position,
+        line       => $line_number,
+        error      => 'Error message',
+        reason     => 'Additional context',
+        hint       => 'Suggestion',
+        var        => $var_name,
+        incomplete => $bool,
     );
 
-Throws a fatal parsing error with detailed context information including:
+Formats an error report with file name, line, column, an 80-character source
+excerpt with a caret marker, optional C<hint>, and similar-name suggestions
+(from declared variables, keywords, and built-in classes) when C<var> is
+given.
+
+In C<interactive> mode, dies with a blessed C<Sidef::Parser::Error> hash
+reference containing C<message> and C<incomplete> (stringifying to C<message>
+and evaluating true in boolean context). Otherwise, dies with the error string.
+
+=head2 snapshot
+
+    my $state = $parser->snapshot;
+
+Captures C<line>, C<class>, C<EOT>, and copies of C<vars> and C<ref_vars_refs>
+so a failed parse in interactive mode can be rolled back.
+
+=head2 restore
+
+    $parser = $parser->restore($state);
+
+Restores parser state captured by C<snapshot()>, deleting any namespaces
+created after the snapshot and restoring scope arrays in place. Returns
+C<$self>.
+
+=head1 UTILITY FUNCTIONS
+
+These are plain package functions (not methods), also used by
+L<Sidef::Deparse::Sidef>.
+
+=head2 infix_precedence
+
+    my ($prec, $assoc) = Sidef::Parser::infix_precedence($method, $op_type);
+
+Returns the numeric precedence and associativity (C<'L'> or C<'R'>) of an
+infix or method-like operator. C<$op_type> defaults to C<'op'>. Fallback
+rules:
 
 =over 4
 
-=item * File name and line number
+=item * Any hyper-operator (C<< $op_type ne 'op' >>) or identifier-like operator (C<`method`>): C<(PREC_WORD_OP, 'L')>.
 
-=item * Error position with visual indicator
+=item * Compound assignment ending in C<=> whose base operator is in C<%INFIX_PREC> (e.g. C<∪=>): C<(PREC_ASSIGN, 'L')>.
 
-=item * Error message and reason
-
-=item * A hint (if C<hint> provided)
-
-=item * Suggestions for similar variable names, keywords and built-in classes (if C<var> provided)
+=item * Any other operator: C<(PREC_ADD, 'L')>.
 
 =back
 
-=head1 PARSER CONFIGURATION
+=head2 keyword_precedence
 
-The parser maintains several configuration hashes:
+    my $prec = Sidef::Parser::keyword_precedence($keyword);
 
-=head2 postfix_ops
+Returns the precedence constant for C<if>, C<unless>, C<while>, C<until>,
+C<and>, or C<or>, or C<undef> otherwise.
 
-Hash of postfix operators that can appear after an expression:
+=head2 is_built_in_class
 
-    '--', '++', '...', '!', '!!'
+    my $bool = Sidef::Parser::is_built_in_class($name);
 
-=head2 hyper_ops
-
-Hash of hyper/meta operators that transform other operators:
-
-    map     => [1, 'map_operator']
-    pam     => [1, 'pam_operator']
-    zip     => [1, 'zip_operator']
-    wise    => [1, 'wise_operator']
-    scalar  => [1, 'scalar_operator']
-    rscalar => [1, 'rscalar_operator']
-    cross   => [1, 'cross_operator']
-    unroll  => [1, 'unroll_operator']
-    reduce  => [0, 'reduce_operator']
-    lmap    => [0, 'map_operator']
-
-Format: C<[takes_args, method_name]>
-
-=head2 built_in_classes
-
-Hash of built-in class names like:
-
-    File, Array, String, Number, Hash, Regex, etc.
-
-=head2 keywords
-
-Hash of reserved keywords:
-
-    if, elsif, else, while, for, foreach, func, class, module,
-    return, break, next, var, const, static, import, include, etc.
-
-=head2 Delimiters
-
-The parser supports extensive delimiter pairs for strings and grouping:
-
-    ( )   [ ]   { }   < >
-    « »   ‹ ›   " "   ' '
-    And many more Unicode paired delimiters
-
-=head1 SPECIAL FEATURES
-
-=head2 Here-Documents
-
-Support for here-documents with optional indentation:
-
-    <<EOF       # Basic here-doc
-    <<'EOF'     # Non-interpolating
-    <<"EOF"     # Interpolating (default)
-    <<-EOF      # With indentation stripping
-
-=head2 Quote Operators
-
-Variety of quote operators for different types:
-
-    %q/.../     # String (non-interpolating)
-    %Q/.../     # String (interpolating)
-    %w/.../     # Word array
-    %i/.../     # Integer array
-    %r/.../     # Regex
-    %f/.../     # File object
-    %x/.../     # Backtick command
-
-=head2 Magic Variables
-
-Support for Perl-compatible magic variables:
-
-    $.   $?   $$   $!   $@   $/   etc.
-
-=head2 Number Formats
-
-Support for various number literal formats:
-
-    123         # Decimal
-    0b1010      # Binary
-    0o755       # Octal
-    0xFF        # Hexadecimal
-    3.14        # Float
-    1.5e10      # Scientific notation
-    42i         # Imaginary
-    1.23f       # Explicit float
-    ¹²³         # Superscript (for exponents)
+Returns true if C<$name> is listed in C<%BUILT_IN_CLASSES>.
 
 =head1 OPERATOR PRECEDENCE
 
-The binary operators have the following precedence, from the highest to the lowest. The operators that are
-on the same line have the same precedence.
+Listed from highest to lowest precedence (operators on the same line share a
+level). All named constants are defined in C<Sidef::Parser>.
 
-    **                                  right
-    unary -  (its operand is parsed after the power)
-    *  /  //  %  %%  ÷  ...             left
-    +  -                                left
-    <<  >>                              left
-    ..  ^..  ..^                        left
-    a `method` b,  |>  |>>  |X>  |Z>,  »op»  ~Zop  ~Xop  ...       left (all the same level)
-    &                                   left
-    |  ^                                left
-    <  <=  >  >=                        chained: a < b < c is (a < b) && (b < c)
-    ==  !=  <=>  ~~  =~  !~             ==  and  != are chained too
-    &&                                  left
-    ||  \\                              left
-    :  (pair)                           left
-    ?:                                  right
-    =                                   right
-    +=  -=  *=  :=  ||=  ...            left
-    and                                 left
-    or                                  left
-    if  unless  while  until            statement modifiers
-    ->                                  applies on the whole expression
+    PREC_OPERAND    (100_000)  left   :=
+                                      prefix ops: ! ~ \ * ++ -- + √ ^ :
+    PREC_POW        (200)      right  **  (and superscript exponents like x²)
+                                      unary - parses its argument at PREC_POW
+    PREC_MUL        (180)      left   *  /  //  %  %%  ÷  ×  ⋅  ∙  ∘  ∩  ⊗  ∣  ∤
+    PREC_ADD        (170)      left   +  -  −  ∪  ∖  ⊕  ⊖  ⊎
+    PREC_SHIFT      (160)      left   <<  >>  ≪  ≫
+                                      (unary `defined` parses its argument here)
+    PREC_RANGE      (150)      left   ..  ^..  ..^
+                                      (unary `@`, `@|` parse their argument here)
+    PREC_WORD_OP    (140)      left   `method`  |>  |>>  |X>  |Z>  hyper-operators
+    PREC_BITAND     (130)      left   &
+    PREC_BITOR      (120)      left   |  ^  ⊻
+    PREC_RELATIONAL (110)      left   <  >  <=  >=  ≤  ≥  ∈  ∉  ∋  ∌  ⊂  ⊃  ⊄  ⊅  ⊆  ⊇  ⊈  ⊉
+    PREC_EQUALITY   (100)      left   ==  !=  <=>  ~~  <~>  =~=  ≅  ≠  ≡  ≢  ≈  ≉  =~  !~
+    PREC_ANDAND     (90)       left   &&  ∧
+    PREC_OROR       (80)       left   ||  \\  ∨
+    PREC_PAIR       (65)       left   :  ：  ⫶
+    PREC_TERNARY    (60)       right  ?:
+    PREC_ASSIGN     (50)       right  =
+                               left   ||=  &&=  //=  \\=  +=  -=  *=  /=  ÷=  %=  **=  ^=  |=  &=  <<=  >>=
+                                      (prefix `say`, `print`, `>`, `>>`, `return`, `read`, `goto` parse here)
+    PREC_NOT        (35)       prefix not (function-style `not(...)` applies only to the parens)
+    PREC_AND        (30)       left   and
+    PREC_OR         (20)       left   or
+    PREC_STMT       (10)       stmt   if  unless  while  until
+    PREC_ARROW      (5)        chain  -> method  (applies to the whole LHS)
 
-The prefix operators (C<!>, C<~>, C<\>, C<*>, C<+>, C<@>, C<^>, C<√>) are applied on the next operand, so
-C<!a == b> is C<(!a) == b>. C<not> is a prefix operator with a very low precedence: C<not a == b> is C<not (a == b)>.
+B<Chained comparisons:> Relational operators (C<< < >>, C<< > >>, C<< <= >>,
+C<< >= >>, C<≤>, C<≥>) chain with each other, and equality operators (C<==>,
+C<!=>, C<≠>) chain with each other (e.g. C<< a < b <= c >> becomes
+C<< (a < b) && (b <= c) >>). Non-simple middle operands are bound to a
+temporary variable so they are evaluated only once.
 
-=head1 REGULAR EXPRESSIONS
+B<Function-style prefix operators:> When immediately followed by C<(>,
+C<+>, C<^>, C<@>, C<@|>, C<:>, and C<not> apply only to the parenthesized
+expression, allowing method chaining on the result (e.g.
+C<@(1..2).combinations(2)>).
 
-The parser uses several compiled regular expressions for efficiency:
-
-=over 4
-
-=item * C<static_obj_re> - Matches static objects like C<true>, C<false>, C<nil>, built-in types
-
-=item * C<prefix_obj_re> - Matches prefix keywords like C<if>, C<while>, C<return>
-
-=item * C<quote_operators_re> - Matches quote-like operators
-
-=item * C<operators_re> - Matches all operators including symbolic and Unicode
-
-=item * C<var_name_re> - Matches valid variable names
-
-=item * C<method_name_re> - Matches valid method names
-
-=item * C<match_flags_re> - Matches regex modifier flags
-
-=back
-
-=head1 SYMBOL TABLE
-
-The parser maintains a hierarchical symbol table with:
+=head1 LANGUAGE SYNTAX FEATURES
 
 =over 4
 
-=item * C<vars> - Hash of arrays containing variable information per namespace
+=item * B<Quote operators:>
 
-=item * C<ref_vars_refs> - The chain of the enclosing scopes (array-refs), starting with the nearest one
+Non-interpolating / interpolating pairs:
+C<'...'> / C<"...""> (plus Unicode quotes and C<%q> / C<%Q> / bare C<%>) for strings;
+C<%f> / C<%F> (C<File>);
+C<%d> / C<%D> (C<Dir>);
+C<%p> / C<%P> (C<Pipe>);
+C<%x> / C<%X> and C<`...`> (C<Backtick>, executed via C<.run>);
+C<%b> / C<%B> (bytes);
+C<%c> / C<%C> (chars);
+C<%g> / C<%G> (graphemes);
+C<%perl> / C<%Perl> (embedded Perl, executed via C<.run>).
+Module symbols: C<%O> / C<%s> (C<Sidef::Module::OO>), C<%S> (C<Sidef::Module::Func>).
+Word and numeric lists: C<%w>, C<< <...> >> (strings); C<%W>, C<«...»> (interpolating);
+C<%i> (integers); C<%n> (numbers); C<%v> (C<Vector>); C<%m> (C<Matrix>, rows split on C<;>).
+Regular expressions: C</.../> and C<%r...>, with flags matching C<[msixpogcaludn]+>.
 
-=item * C<seen_names> - The names that were declared, by namespace (a lookup for finding quickly the names that don't exist)
+=item * B<Here-documents:>
 
-=item * C<class> - Current namespace/class context
+C<<< <<EOF >>> and C<<< <<"EOF" >>> (interpolating),
+C<<< <<'EOF' >>> (literal),
+C<<< <<-EOF >>> and C<<< <<~EOF >>> (strip leading indentation up to the terminator's indentation),
+and C<<< <<„EOF“ >>>.
+
+=item * B<Number literals:>
+
+Decimal integers and floats (with C<_> separators and scientific notation),
+binary (C<0b...>), octal (C<0o...> and C<0...>), hexadecimal (C<0x...>),
+imaginary (C<42i>), explicit float (C<1.23f>), and Unicode superscripts (C<⁰>..C<⁹>).
+
+=item * B<Magic variables and constants:>
+
+Perl-style magic variables (C<$.>, C<$?>, C<$$>, C<$^T>, C<$|>, C<$!>, C<$">,
+C<$\>, C<$@>, C<$%>, C<$~>, C<$/>, C<$&>, C<$'>, C<$`>, C<$:>, C<$]>, C<$[>,
+C<$;>, C<$,>, C<$^O>, C<$^PERL>, C<$0>/C<$^SIDEF>, C<$)>, C<$(>, C<< $< >>,
+C<< $> >>); numeric capture variables (C<$1>, C<$2>, ...) are disallowed.
+Compile-time constants: C<__MAIN__>, C<__FILE__>, C<__DATE__>, C<__TIME__>,
+C<__LINE__>, C<__COMPILED__>, C<__OPTIMIZED__>, C<__END__>, C<__DATA__>.
+Context constants: C<__NAMESPACE__>, C<__BLOCK__>, C<__FUNC__>, C<__FUNC_NAME__>,
+C<__CLASS__>, C<__CLASS_NAME__>, C<__METHOD__>, C<__METHOD_NAME__>.
 
 =back
 
-Each variable entry contains:
+=head1 CONFIGURATION AND INTERNAL STATE
+
+The parser object exposes overridable tables and compiled regexes:
+
+=over 4
+
+=item * C<postfix_ops> - C<-->, C<++>, C<...>, C<!>, C<!!>.
+
+=item * C<hyper_ops> - Maps capture names (C<map>, C<pam>, C<zip>, C<wise>, C<scalar>, C<rscalar>, C<cross>, C<unroll>, C<reduce>, C<lmap>) to C<[$takes_arg, $method_name]>.
+
+=item * C<built_in_classes> / C<keywords> / C<special_words> - Hash sets of built-in type names (including C<Parser>, C<true>, C<false>, C<nil>, C<null>), reserved words, and words that bypass the identifier fast path.
+
+=item * C<delim_pairs> - Opening-to-closing delimiter map covering ASCII and Unicode paired delimiters.
+
+=item * C<static_obj_re>, C<prefix_obj_re>, C<quote_operators_re>, C<operators_re>, C<var_name_re>, C<method_name_re>, C<var_init_sep_re>, C<match_flags_re> - Compiled regular expressions shared across parser instances (and not deep-cloned by C<eval>).
+
+=back
+
+The symbol table uses:
+
+=over 4
+
+=item * C<vars> - Hash mapping namespace names to arrays of entries (nested scopes are stored as inner array references).
+
+=item * C<ref_vars_refs> - Hash mapping namespace names to enclosing-scope chains (nearest first).
+
+=item * C<seen_names> - Per-namespace lookup hash for fast negative results in C<find_var()>.
+
+=item * C<class> - Current namespace name.
+
+=back
+
+Each symbol entry has the shape:
 
     {
         obj   => $variable_object,
@@ -512,8 +566,6 @@ Each variable entry contains:
         type  => $declaration_type,
         line  => $declaration_line,
     }
-
-=cut
 
 =head1 SEE ALSO
 
