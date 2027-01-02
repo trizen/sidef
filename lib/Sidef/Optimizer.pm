@@ -35,1253 +35,595 @@ use constant {
               PERL_DT       => 'Sidef::DataTypes::Perl::Perl',
              };
 
-my %dt_table = (
-    qw(
-      Sidef::DataTypes::Bool::Bool            Sidef::Types::Bool::Bool
-      Sidef::DataTypes::Array::Array          Sidef::Types::Array::Array
-      Sidef::DataTypes::Array::Pair           Sidef::Types::Array::Pair
-      Sidef::DataTypes::Array::Matrix         Sidef::Types::Array::Matrix
-      Sidef::DataTypes::Hash::Hash            Sidef::Types::Hash::Hash
-      Sidef::DataTypes::Set::Set              Sidef::Types::Set::Set
-      Sidef::DataTypes::Set::Bag              Sidef::Types::Set::Bag
-      Sidef::DataTypes::Regex::Regex          Sidef::Types::Regex::Regex
-      Sidef::DataTypes::String::String        Sidef::Types::String::String
-      Sidef::DataTypes::Number::Number        Sidef::Types::Number::Number
-      Sidef::DataTypes::Number::Complex       Sidef::Types::Number::Complex
-      Sidef::DataTypes::Number::Fraction      Sidef::Types::Number::Fraction
-      Sidef::DataTypes::Number::Gauss         Sidef::Types::Number::Gauss
-      Sidef::DataTypes::Number::Mod           Sidef::Types::Number::Mod
-      Sidef::DataTypes::Number::Quadratic     Sidef::Types::Number::Quadratic
-      Sidef::DataTypes::Number::Quaternion    Sidef::Types::Number::Quaternion
-      Sidef::DataTypes::Range::RangeNumber    Sidef::Types::Range::RangeNumber
-      Sidef::DataTypes::Range::RangeString    Sidef::Types::Range::RangeString
-      Sidef::DataTypes::Glob::Backtick        Sidef::Types::Glob::Backtick
-      Sidef::DataTypes::Glob::Socket          Sidef::Types::Glob::Socket
-      Sidef::DataTypes::Glob::Pipe            Sidef::Types::Glob::Pipe
-      Sidef::DataTypes::Glob::Dir             Sidef::Types::Glob::Dir
-      Sidef::DataTypes::Glob::File            Sidef::Types::Glob::File
-      Sidef::DataTypes::Perl::Perl            Sidef::Types::Perl::Perl
-      )
+my %dt_table = map { ("Sidef::DataTypes::$_" => "Sidef::Types::$_") } qw(
+  Bool::Bool
+  Array::Array
+  Array::Pair
+  Array::Matrix
+  Hash::Hash
+  Set::Set
+  Set::Bag
+  Regex::Regex
+  String::String
+  Number::Number
+  Number::Complex
+  Number::Fraction
+  Number::Gauss
+  Number::Mod
+  Number::Quadratic
+  Number::Quaternion
+  Range::RangeNumber
+  Range::RangeString
+  Glob::Backtick
+  Glob::Socket
+  Glob::Pipe
+  Glob::Dir
+  Glob::File
+  Perl::Perl
 );
 
-my %cache;
-{
+my (%loaded_modules, %method_cache, %rule_by_code, %rule_by_name);
 
-    sub methods {
-        my ($package, @names) = @_;
-        my $module = ($cache{$package} //= (($package =~ s{::}{/}gr) . '.pm'));
-        exists($INC{$module}) || require($module);
-        map {
-            $cache{join(' ', $package, $_)} //= do {
-                defined(my $method = UNIVERSAL::can($package, $_))
-                  or die "[ERROR] Invalid method $package: $_";
-                $method;
-            }
-        } @names;
-    }
-
-    sub dtypes {
-        my ($type, @names) = @_;
-
-        exists($dt_table{$type}) || die "[ERROR] Non-existent data type: $type";
-
-        my $package = $dt_table{$type};
-        my $module  = ($cache{$package} //= (($package =~ s{::}{/}gr) . '.pm'));
-
-        exists($INC{$module}) || require($module);
-
-        map {
-            $cache{join(' ', $type, $_)} //= do {
-                defined(my $method = UNIVERSAL::can($package, $_))
-                  or die "[ERROR] Invalid method $package: $_";
-                $method;
-            }
-        } @names;
-    }
+sub _type_set {
+    return {map { $_ => 1 } @_};
 }
 
-sub table {
-    [@_];
+sub _resolve_methods {
+    my ($package, $label, @names) = @_;
+
+    my $module = ($loaded_modules{$package} //= (($package =~ s{::}{/}gr) . '.pm'));
+    exists($INC{$module}) || require($module);
+
+    my $pkg_cache = ($method_cache{$package} //= {});
+    return map {
+        my $code = ($pkg_cache->{$_} //= UNIVERSAL::can($package, $_)) // die "[ERROR] Invalid method $label: $_";
+        [$_, $code];
+    } @names;
 }
 
-sub build_tree {
-    my (@data) = @_;
+sub _add_signature {
+    my ($by_arity, $arity, $sig) = @_;
 
-    require Algorithm::Loops;
+    my $existing = ($by_arity->[$arity] //= []);
 
-    my %tree;
-    foreach my $node (@data) {
-        my $ref = ($tree{$node->[0]} //= {});
-        $ref = $ref->{$#{$node->[1]}} //= {};
-        my $orig = $ref;
-        my $iter = Algorithm::Loops::NestedLoops($node->[1]);
-        while (my @list = $iter->()) {
-            $ref = $orig;
-            foreach my $key (@list) {
-                $ref = $ref->{$key} //= {};
+    # Merge 1-arg type sets so a single hash lookup covers all accepted types
+    if ($arity == 1 && @$existing) {
+        my $current = $existing->[0][0];
+        return if $current == $sig->[0];
+
+        my $merged = {%$current};
+        @{$merged}{keys %{$sig->[0]}} = values %{$sig->[0]};
+        $existing->[0] = [$merged];
+        return;
+    }
+
+    foreach my $prev (@$existing) {
+        my $same = 1;
+        foreach my $i (0 .. $arity - 1) {
+            if ($prev->[$i] != $sig->[$i]) {
+                $same = 0;
+                last;
+            }
+        }
+        return if $same;
+    }
+
+    push @$existing, $sig;
+}
+
+sub _register {
+    my ($type, @groups) = @_;
+
+    my $package = $dt_table{$type} // $type;
+    my $by_code = ($rule_by_code{$type} //= {});
+    my $by_name = ($rule_by_name{$type} //= {});
+
+    foreach my $group (@groups) {
+        my ($sig, @names) = @$group;
+        my $arity = scalar(@$sig);
+
+        foreach my $entry (_resolve_methods($package, $type, @names)) {
+            my ($name, $code) = @$entry;
+            my $by_arity = ($by_code->{$code} //= []);
+            $by_name->{$name} //= [$code, $by_arity];
+
+            if ($arity == 0) {
+                $by_arity->[0] = 1;
+            }
+            else {
+                _add_signature($by_arity, $arity, $sig);
             }
         }
     }
-
-    \%tree;
 }
 
-my %rules = (
-    (STRING) => build_tree(
+sub _lookup_rule {
+    my ($ref_obj, $method) = @_;
 
-        # String.method(String)
-        (
-            map { [$_, [table(STRING)]] } methods(
-                STRING, qw(
-                  to
-                  downto
+    my $by_name = $rule_by_name{$ref_obj} // return;
+    return $by_name->{$method} if exists $by_name->{$method};
 
-                  pack
-                  concat
-                  prepend
+    my $pkg      = $dt_table{$ref_obj} // $ref_obj;
+    my $code     = UNIVERSAL::can($pkg, $method);
+    my $by_arity = $code ? $rule_by_code{$ref_obj}{$code} : undef;
+    return ($by_name->{$method} = ($by_arity ? [$code, $by_arity] : undef));
+}
 
-                  gt lt le ge cmp
+sub _match_rule {
+    my ($by_arity, $args) = @_;
 
-                  xor and or
-                  eq ne
+    my $arity = scalar(@$args);
+    my $entry = $by_arity->[$arity] // return 0;
+    return 1 if !ref($entry);    # 0-arg rule
 
-                  index
-                  crypt
+    foreach my $sig (@$entry) {
+        my $ok = 1;
+        foreach my $i (0 .. $arity - 1) {
+            if (!exists $sig->[$i]{ref($args->[$i])}) {
+                $ok = 0;
+                last;
+            }
+        }
+        return 1 if $ok;
+    }
 
-                  levenshtein
-                  jaro
-                  contains
-                  overlaps
-                  begins_with
-                  ends_with
-                  count
-                  range
+    return 0;
+}
 
-                  sprintf
-                  sprintlnf
+{
+    my $T_ANY_STR    = _type_set('');
+    my $T_STR        = _type_set(STRING);
+    my $T_NUM        = _type_set(NUMBER);
+    my $T_BOOL       = _type_set(BOOL);
+    my $T_ARRAY      = _type_set(ARRAY);
+    my $T_MOD        = _type_set(MOD);
+    my $T_STR_NUM    = _type_set(STRING,     NUMBER);
+    my $T_STR_NUM_RX = _type_set(STRING,     NUMBER, REGEX);
+    my $T_MOD_NUM    = _type_set(MOD,        NUMBER);
+    my $T_FRAC_NUM   = _type_set(FRACTION,   NUMBER);
+    my $T_GAUSS_NUM  = _type_set(GAUSS,      NUMBER);
+    my $T_QUAD_NUM   = _type_set(QUADRATIC,  NUMBER);
+    my $T_QUAT_NUM   = _type_set(QUATERNION, NUMBER);
+    my $T_OTHER_NUM  = _type_set(MOD,        GAUSS, QUADRATIC, QUATERNION, FRACTION);
+    my $T_ALL_NUM    = _type_set(NUMBER,     MOD,   GAUSS,     QUADRATIC,  QUATERNION, FRACTION);
 
-                  encode
-                  decode
-                  )
-            )
-        ),
+    _register(
+        STRING,
+        [   [$T_STR], qw(
+              to downto
+              pack concat prepend
+              gt lt le ge cmp
+              xor and or eq ne
+              index crypt
+              levenshtein jaro contains overlaps
+              begins_with ends_with count range
+              sprintf sprintlnf
+              encode decode
+              )
+        ],
+        [   [], qw(
+              lc uc fc tc wc tclc lcfirst
+              pop chop chomp
+              chars_len bytes_len graphs_len
+              pipe chars bytes lines words backtick graphemes
+              ord oct hex bin num not
+              first last
+              repeat reverse clear sort split range
+              is_empty is_palindrome
+              trim trim_beg trim_end
+              encode_utf8 decode_utf8
+              sprintf sprintlnf
+              dump to_s apply_escapes unescape quotemeta looks_like_number
+              )
+        ],
+        [   [$T_NUM], qw(
+              eq ne mul div repeat char slice
+              sprintf sprintlnf shift_left shift_right
+              )
+        ],
+        [[$T_STR_NUM_RX],          qw(split)],
+        [[$T_STR, $T_STR],         qw(tr)],
+        [[$T_STR, $T_STR, $T_STR], qw(tr)],
+        [[$T_NUM, $T_NUM],         qw(slice)],
+        [[$T_STR, $T_NUM],         qw(index contains sprintf sprintlnf)],
+        [[$T_STR, $T_BOOL],        qw(range)],
+    );
 
-        # String.method()
-        (
-            map { [$_, []] } methods(
-                STRING, qw(
-                  lc uc fc tc wc tclc lcfirst
-
-                  pop
-                  chop
-                  chomp
-
-                  chars_len
-                  bytes_len
-                  graphs_len
-
-                  pipe
-                  chars
-                  bytes
-                  lines
-                  words
-                  backtick
-                  graphemes
-
-                  ord
-                  oct
-                  hex
-                  bin
-                  num
-                  not
-
-                  first
-                  last
-
-                  repeat
-                  reverse
-                  clear
-                  sort
-                  split
-                  range
-
-                  is_empty
-                  is_palindrome
-
-                  trim
-                  trim_beg
-                  trim_end
-
-                  encode_utf8
-                  decode_utf8
-
-                  sprintf
-                  sprintlnf
-
-                  dump to_s
-                  apply_escapes
-                  unescape
-                  quotemeta
-                  looks_like_number
-                  )
-            )
-        ),
-
-        # String.method(Number)
-        (
-            map { [$_, [table(NUMBER)]] } methods(
-                STRING, qw(
-                  eq ne
-
-                  mul
-                  div
-                  repeat
-                  char
-                  slice
-
-                  sprintf
-                  sprintlnf
-
-                  shift_left
-                  shift_right
-                  )
-            )
-        ),
-
-        # String.method(String | Number | Regex)
-        (map { [$_, [table(STRING, NUMBER, REGEX)]] } methods(STRING, qw(split))),
-
-        # String.method(String, String)
-        (
-            map { [$_, [table(STRING), table(STRING)]] } methods(
-                STRING, qw(
-                  tr
-                  )
-            )
-        ),
-
-        # String.method(String, String, String)
-        (
-            map { [$_, [table(STRING), table(STRING), table(STRING)]] } methods(
-                STRING, qw(
-                  tr
-                  )
-            )
-        ),
-
-        # String.method(Number, Number)
-        (
-            map { [$_, [table(NUMBER), table(NUMBER)]] } methods(
-                STRING, qw(
-                  slice
-                  )
-            )
-        ),
-
-        # String.method(String, Number)
-        (
-            map { [$_, [table(STRING), table(NUMBER)]] } methods(
-                STRING, qw(
-                  index
-                  contains
-                  sprintf
-                  sprintlnf
-                  )
-            )
-        ),
-
-        # String.method(String, Bool)
-        (
-            map { [$_, [table(STRING), table(BOOL)]] } methods(
-                STRING, qw(
-                  range
-                  )
-            )
-        ),
-    ),
-
-    (MOD) => build_tree(
-
-        # Mod.method()
-        (
-            map { [$_, []] } methods(
-                MOD, qw(
-                  abs dump fib lucas inv
-                  is_inf is_mone is_nan
-                  is_neg is_ninf is_one
-                  is_pos is_real is_zero
-                  lift neg norm pretty
-                  re sqr sqrt to_s znorder
-                  not chinese factorial
-                  inc dec eval
-                  )
-            )
-        ),
+    _register(
+        MOD,
+        [   [], qw(
+              abs dump fib lucas inv
+              is_inf is_mone is_nan is_neg is_ninf is_one is_pos is_real is_zero
+              lift neg norm pretty re sqr sqrt to_s znorder
+              not chinese factorial inc dec eval
+              )
+        ],
 
         # Mod.method(Mod | Number)
-        (
-            map { [$_, [table(MOD, NUMBER)]] } methods(
-                MOD, qw(
-                  + - / * %
-
-                  lt gt le ge cmp
-                  eq ne
-                  and or xor
-
-                  eval ChebyshevT ChebyshevU cyclotomic
-                  )
-            )
-        ),
-
-        # Mod.method(Number)
-        (
-            map { [$_, [table(MOD, NUMBER)]] } methods(
-                MOD, qw(
-                  << >> **
-                  ChebyshevT ChebyshevU cyclotomic
-                  )
-            )
-        ),
-
-        # Mod.method(Mod)
-        (
-            map { [$_, [table(MOD)]] } methods(
-                MOD, qw(
-                  chinese
-                  )
-            )
-        ),
-
-        # Mod.method(Number, Number, Number)
-        (
-            map { [$_, [table(NUMBER), table(NUMBER)]] } methods(
-                MOD, qw(
-                  LucasU LucasV
-                  )
-            )
-        ),
-    ),
-
-    (FRACTION) => build_tree(
-
-        # Fraction.method()
-        (
-            map { [$_, []] } methods(
-                FRACTION, qw(
-                  nu de abs ceil floor trunc dump
-                  float inv inc dec
-                  is_mone is_nan is_one
-                  is_real is_zero lift neg
-                  parts pretty round eval
-                  sgn sqr to_s to_n not
-                  )
-            )
-        ),
-
-        # Fraction.method(Fraction | Number)
-        (
-            map { [$_, [table(FRACTION, NUMBER)]] } methods(
-                FRACTION, qw(
-                  + - / * % ** << >>
-
-                  lt gt le ge cmp
-                  eq ne
-                  and or xor
-
-                  eval invmod round
-                  )
-            )
-        ),
-
-        # Fraction.method(Number, Number)
-        (
-            map { [$_, [table(NUMBER), table(NUMBER)]] } methods(
-                FRACTION, qw(
-                  powmod
-                  )
-            )
-        ),
-    ),
-
-    (GAUSS) => build_tree(
-
-        # Gauss.method()
-        (
-            map { [$_, []] } methods(
-                GAUSS, qw(
-                  a b abs ceil conj dump
-                  float floor i iabs inv inc dec
-                  is_imag is_mone is_one is_prime
-                  is_real is_zero lift neg
-                  norm parts pretty round
-                  sgn sqr to_c to_s not eval
-                  )
-            )
-        ),
-
-        # Gauss.method(Gauss | Number)
-        (
-            map { [$_, [table(GAUSS, NUMBER)]] } methods(
-                GAUSS, qw(
-                  + - / * % ** << >>
-
-                  lt gt le ge cmp
-                  eq ne
-                  and or xor
-
-                  gcd gcd_norm eval
-                  invmod is_coprime round
-                  )
-            )
-        ),
-
-        # Gauss.method(Number, Gauss | Number)
-        (
-            map { [$_, [table(NUMBER), table(GAUSS, NUMBER)]] } methods(
-                GAUSS, qw(
-                  powmod
-                  )
-            )
-        ),
-    ),
-
-    (QUADRATIC) => build_tree(
-
-        # Quadratic.method()
-        (
-            map { [$_, []] } methods(
-                QUADRATIC, qw(
-                  a b abs ceil conj dump
-                  float floor inv inc dec not
-                  is_mone is_one is_zero eval
-                  lift neg norm parts trace
-                  pretty round sgn sqr to_c to_s
-                  )
-            )
-        ),
-
-        # Quadratic.method(Quadratic | Number)
-        (
-            map { [$_, [table(QUADRATIC, NUMBER)]] } methods(
-                QUADRATIC, qw(
-                  + - / * % ** << >>
-
-                  lt gt le ge cmp
-                  eq ne
-                  and or xor
-
-                  eval invmod is_coprime round divmod
-                  )
-            )
-        ),
-
-        # Quadratic.method(Number, Number)
-        (
-            map { [$_, [table(NUMBER), table(NUMBER)]] } methods(
-                QUADRATIC, qw(
-                  powmod
-                  )
-            )
-        ),
-    ),
-
-    (QUATERNION) => build_tree(
-
-        # Quaternion.method()
-        (
-            map { [$_, []] } methods(
-                QUATERNION, qw(
-                  a b c d abs ceil conj dump
-                  float floor inv inc dec not
-                  is_mone is_one is_zero
-                  lift neg norm parts
-                  pretty round sgn sqr to_c to_s
-                  to_gauss eval
-                  )
-            )
-        ),
-
-        # Quaternion.method(Quaternion | Number)
-        (
-            map { [$_, [table(QUATERNION, NUMBER)]] } methods(
-                QUATERNION, qw(
-                  + - / * % ** << >>
-
-                  lt gt le ge cmp
-                  eq ne
-                  and or xor
-
-                  eval invmod is_coprime round
-                  )
-            )
-        ),
-
-        # Quaternion.method(Number, Number)
-        (
-            map { [$_, [table(NUMBER), table(NUMBER)]] } methods(
-                QUATERNION, qw(
-                  powmod
-                  )
-            )
-        ),
-    ),
-
-    (NUMBER) => build_tree(
-
-        # Number.method(Number)
-        (
-            map { [$_, [table(MOD, GAUSS, QUADRATIC, QUATERNION, FRACTION)]] } methods(
-                NUMBER, qw(
-                  + - * /
-                  )
-            )
-        ),
-
-        # Number.method(Number)
-        (
-            map { [$_, [table(NUMBER)]] } methods(
-                NUMBER, qw(
-                  + - / * % %% **
-
-                  lt gt le ge cmp
-                  eq ne
-                  and or xor
-
-                  sigma
-                  usigma
-
-                  prime_sigma
-                  prime_usigma
-
-                  is_power
-
-                  complex
-                  root iroot
-                  log
-                  next_pow
-                  prev_pow
-                  max min
-                  roundf
-                  binomial
-                  subfactorial
-                  invmod
-                  isub
-                  iadd
-                  imul
-                  idiv
-                  ipow
-                  imod
-                  range
-                  to xto
-                  downto xdownto
-
-                  shift_right
-                  shift_left
-                  )
-            )
-        ),
-
-        # Number.method()
-        (
-            map { [$_, []] } methods(
-                NUMBER, qw(
-                  inc dec not range
-
-                  factorial
-                  subfactorial
-                  superfactorial
-                  hyperfactorial
-                  lnsuperfactorial
-                  lnhyperfactorial
-                  sqrt isqrt
-                  abs int rat float complex
-                  norm conj sqr cube
-
-                  zeta
-                  eta
-                  beta
-                  gamma
-                  Ai
-                  Li
-                  Li2
-                  Ei
-
-                  sigma
-                  sigma0
-
-                  usigma
-                  usigma0
-
-                  prime_sigma
-                  prime_usigma
-
-                  divisors
-                  udivisors
-
-                  factor
-                  factor_exp
-
-                  exp
-                  exp2
-                  exp10
-
-                  cos sin
-
-                  ln
-                  log
-                  log2
-                  log10
-
-                  sin
-                  asin
-                  sinh
-                  asinh
-
-                  cos
-                  acos
-                  cosh
-                  acosh
-
-                  tan
-                  atan
-                  tanh
-                  atanh
-
-                  cot
-                  acot
-                  coth
-                  acoth
-
-                  sec
-                  sech
-                  asec
-                  asech
-
-                  csc
-                  csch
-                  acsc
-                  acsch
-
-                  cot
-                  acot
-                  coth
-                  acoth
-
-                  inf
-                  neg
-                  sign
-                  nan
-                  chr
-
-                  i pi tau
-                  e ln2 phi
-                  EulerGamma
-                  CatalanG
-
-                  is_zero
-                  is_one
-                  is_nan
-                  is_pos
-                  is_neg
-                  is_even
-                  is_odd
-                  is_inf
-                  is_ninf
-                  is_int
-
-                  is_prime
-                  is_square
-                  is_power
-
-                  sgn
-                  ceil
-                  floor
-                  length
-
-                  ilog
-                  ilog2
-                  ilog10
-
-                  isqrt
-                  icbrt
-
-                  numerator
-                  denominator
-
-                  digits
-
-                  as_bin
-                  as_oct
-                  as_hex
-                  as_rat
-                  as_frac
-
-                  dump
-                  eval
-                  commify
-                  )
-            )
-        ),
-
-        # Number.method(Number, Number)
-        (
-            map { [$_, [table(NUMBER), table(NUMBER)]] } methods(
-                NUMBER, qw(
-                  powmod
-                  range
-                  )
-            )
-        ),
-    ),
-
-    (BOOL) => build_tree(
-        (
-            map { [$_, []] } methods(
-                BOOL, qw(
-                  not
-                  is_true
-                  true
-                  false
-                  to_bool
-                  dump
-                  )
-            )
-        ),
-    ),
-
-    (ARRAY) => build_tree(
-        (
-            map { [$_, []] } methods(
-                ARRAY, qw(
-                  first
-                  last
-
-                  freq
-                  len end
-                  is_empty
-                  min max
-
-                  sum
-                  prod
-
-                  zip
-                  cartesian
-                  permutations
-                  derangements
-                  circular_permutations
-
-                  sort
-                  reverse
-
-                  unique
-                  last_unique
-                  flatten
-
-                  to_s
-                  dump
-                  )
-            )
-        ),
-
-        (
-            map { [$_, [table(NUMBER)]] } methods(
-                ARRAY, qw(
-                  count
-                  index
-                  rindex
-                  exists
-                  defined
-                  contains
-
-                  subsets
-                  partitions
-                  variations
-                  variations_with_repetition
-                  combinations
-                  combinations_with_repetition
-
-                  nth_permutation
-
-                  div
-                  mul
-
-                  rotate
-
-                  first
-                  last
-                  item
-                  slice
-
-                  sum
-                  prod
-
-                  take_right
-                  take_left
-                  )
-            )
-        ),
-
-        (
-            map { [$_, [table(ARRAY)]] } methods(
-                ARRAY, qw(
-                  and
-                  or
-                  xor
-                  concat
-
-                  eq ne
-                  contains_type
-                  contains_any
-                  contains_all
-                  )
-            )
-        ),
-
-        (
-            map { [$_, [table(STRING)]] } methods(
-                ARRAY, qw(
-                  pack
-                  join
-                  index
-                  rindex
-                  count
-                  contains
-                  contains_type
-                  reduce
-                  reduce_operator
-                  )
-            )
-        ),
-
-        (map { [$_, [table('')]] } methods(ARRAY, qw(reduce_operator))),
-    ),
-
-    (RANGENUM) => build_tree(
-
-        # RangeNum.method(Number)
-        (
-            map { [$_, [table(NUMBER)]] } methods(
-                RANGENUM, qw(
-                  from to by
-                  sum add sub mul div
-                  )
-            )
-        ),
-
-        # RangeNum.method()
-        (
-            map { [$_, []] } methods(
-                RANGENUM, qw(
-                  first last reverse
-                  min max step flip
-                  sum length neg
-                  )
-            )
-        ),
-    ),
-
-    (RANGESTR) => build_tree(
-
-        # RangeStr.method(Number)
-        (
-            map { [$_, [table(NUMBER)]] } methods(
-                RANGESTR, qw(
-                  by add sub mul div
-                  )
-            )
-        ),
-
-        # RangeStr.method()
-        (
-            map { [$_, []] } methods(
-                RANGESTR, qw(
-                  first last reverse
-                  min max step flip
-                  length neg
-                  )
-            )
-        ),
-    ),
-
-    (NUMBER_DT) => build_tree(
-
-        # Number.method()
-        (
-            map { [$_, []] } dtypes(
-                NUMBER_DT, qw(
-                  pi
-                  tau
-                  ln2
-                  EulerGamma
-                  CatalanG
-                  e i
-                  phi
-                  nan
-                  inf
-                  ninf
-                  )
-            )
-        ),
-
-        # Number.method(STRING|NUMBER)
-        (
-            map { [$_, [table(STRING, NUMBER)]] } dtypes(
-                NUMBER_DT, qw(
-                  new
-                  call
-                  )
-            )
-        ),
-
-        # Number.method(NUMBER, NUMBER)
-        (
-            map { [$_, [table(NUMBER), table(NUMBER)]] } dtypes(
-                NUMBER_DT, qw(
-                  new
-                  call
-                  )
-            )
-        ),
-
-        # Number.method(STRING, NUMBER)
-        (
-            map { [$_, [table(STRING), table(NUMBER)]] } dtypes(
-                NUMBER_DT, qw(
-                  new
-                  call
-                  )
-            )
-        ),
-    ),
-
-    (STRING_DT) => build_tree(
-
-        # String.method(STRING|NUMBER)
-        (
-            map { [$_, [table(STRING, NUMBER)]] } dtypes(
-                STRING_DT, qw(
-                  new
-                  call
-                  )
-            )
-        ),
-    ),
-
-    (REGEX_DT) => build_tree(
-
-        # Regex.method(STRING)
-        (
-            map { [$_, [table(STRING)]] } dtypes(
-                REGEX_DT, qw(
-                  new
-                  call
-                  )
-            )
-        ),
-
-        # Regex.method(STRING, STRING)
-        (
-            map { [$_, [table(STRING), table(STRING)]] } dtypes(
-                REGEX_DT, qw(
-                  new
-                  call
-                  )
-            )
-        ),
-    ),
-
-    (FILE_DT) => build_tree(
-
-        # File.method(STRING)
-        (
-            map { [$_, [table(STRING)]] } dtypes(
-                FILE_DT, qw(
-                  new
-                  call
-                  )
-            )
-        ),
-    ),
-
-    (PIPE_DT) => build_tree(
-
-        # Pipe.method(STRING)
-        (
-            map { [$_, [table(STRING)]] } dtypes(
-                PIPE_DT, qw(
-                  new
-                  call
-                  )
-            )
-        ),
-    ),
-
-    (BACKTICK_DT) => build_tree(
-
-        # Backtick.method(STRING)
-        (
-            map { [$_, [table(STRING)]] } dtypes(
-                BACKTICK_DT, qw(
-                  new
-                  call
-                  )
-            )
-        ),
-    ),
-
-    (PERL_DT) => build_tree(
-
-        # Perl.method(STRING)
-        (
-            map { [$_, [table(STRING)]] } dtypes(
-                PERL_DT, qw(
-                  new
-                  call
-                  )
-            )
-        ),
-    ),
-
-    (DIR_DT) => build_tree(
-
-        # Dir.method(STRING)
-        (
-            map { [$_, [table(STRING)]] } dtypes(
-                DIR_DT, qw(
-                  new
-                  call
-                  )
-            )
-        ),
-    ),
-
-    (GAUSS_DT) => build_tree(
-
-        # Gauss.method(NUMBER)
-        (
-            map { [$_, [table(NUMBER, MOD, GAUSS, QUADRATIC, QUATERNION, FRACTION)]] } dtypes(
-                GAUSS_DT, qw(
-                  new call
-                  )
-            )
-        ),
-
-        # Gauss.method(NUMBER, NUMBER)
-        (
-            map { [$_, [table(NUMBER, MOD, GAUSS, QUADRATIC, QUATERNION, FRACTION), table(NUMBER, MOD, GAUSS, QUADRATIC, QUATERNION, FRACTION)]] } dtypes(
-                GAUSS_DT, qw(
-                  new call
-                  )
-            )
-        ),
-    ),
-
-    (MOD_DT) => build_tree(
-
-        # Mod.method(NUMBER, NUMBER)
-        (
-            map { [$_, [table(NUMBER, MOD, GAUSS, QUADRATIC, QUATERNION, FRACTION), table(NUMBER, MOD, GAUSS, QUADRATIC, QUATERNION, FRACTION)]] } dtypes(
-                MOD_DT, qw(
-                  new call
-                  )
-            )
-        ),
-    ),
-
-    (FRACTION_DT) => build_tree(
-
-        # Fraction.method(NUMBER)
-        (
-            map { [$_, [table(NUMBER)]] } dtypes(
-                FRACTION_DT, qw(
-                  new call
-                  )
-            )
-        ),
-
-        # Fraction.method(NUMBER, NUMBER)
-        (
-            map { [$_, [table(NUMBER, MOD, GAUSS, QUADRATIC, QUATERNION, FRACTION), table(NUMBER, MOD, GAUSS, QUADRATIC, QUATERNION, FRACTION)]] } dtypes(
-                FRACTION_DT, qw(
-                  new call
-                  )
-            )
-        ),
-    ),
-
-    (QUADRATIC_DT) => build_tree(
-
-        # Quadratic.method(NUMBER, NUMBER, NUMBER)
-        (
-            map {
-                [$_, [table(NUMBER, MOD, GAUSS, QUADRATIC, QUATERNION, FRACTION), table(NUMBER, MOD, GAUSS, QUADRATIC, QUATERNION, FRACTION), table(NUMBER)]]
-            } dtypes(
-                QUADRATIC_DT, qw(
-                  new call
-                  )
-            )
-        ),
-
-        # Quadratic.method(NUMBER, NUMBER, NUMBER, NUMBER)
-        (
-            map {
-                [$_,
-                 [table(NUMBER, MOD, GAUSS, QUADRATIC, QUATERNION, FRACTION), table(NUMBER, MOD, GAUSS, QUADRATIC, QUATERNION, FRACTION),
-                  table(NUMBER),                                              table(NUMBER),
-                 ]
-                ]
-            } dtypes(
-                QUADRATIC_DT, qw(
-                  new call
-                  )
-            )
-        ),
-    ),
-
-    (QUATERNION_DT) => build_tree(
-
-        # Quaternion.method(NUMBER, NUMBER, NUMBER, NUMBER)
-        (
-            map {
-                [$_,
-                 [table(NUMBER, MOD, GAUSS, QUADRATIC, QUATERNION, FRACTION),
-                  table(NUMBER, MOD, GAUSS, QUADRATIC, QUATERNION, FRACTION),
-                  table(NUMBER, MOD, GAUSS, QUADRATIC, QUATERNION, FRACTION),
-                  table(NUMBER, MOD, GAUSS, QUADRATIC, QUATERNION, FRACTION)
-                 ]
-                ]
-            } dtypes(
-                QUATERNION_DT, qw(
-                  new call
-                  )
-            )
-        ),
-    ),
-
-    (RANGENUM_DT) => build_tree(
-
-        # RangeNum.method(NUMBER, NUMBER)
-        (
-            map { [$_, [table(NUMBER), table(NUMBER)]] } dtypes(
-                RANGENUM_DT, qw(
-                  new call
-                  )
-            )
-        ),
-
-        # RangeNum.method(NUMBER, NUMBER, NUMBER)
-        (
-            map { [$_, [table(NUMBER), table(NUMBER), table(NUMBER)]] } dtypes(
-                RANGENUM_DT, qw(
-                  new call
-                  )
-            )
-        ),
-    ),
-
-    (RANGESTR_DT) => build_tree(
-
-        # RangeStr.method(STRING, STRING)
-        (
-            map { [$_, [table(STRING), table(STRING)]] } dtypes(
-                RANGESTR_DT, qw(
-                  call
-                  )
-            )
-        ),
-
-        # RangeStr.method(NUMBER, NUMBER)
-        (
-            map { [$_, [table(NUMBER), table(NUMBER)]] } dtypes(
-                RANGESTR_DT, qw(
-                  new
-                  )
-            )
-        ),
-
-        # RangeStr.method(STRING, STRING, NUMBER)
-        (
-            map { [$_, [table(STRING), table(STRING), table(NUMBER)]] } dtypes(
-                RANGESTR_DT, qw(
-                  call
-                  )
-            )
-        ),
-
-        # RangeStr.method(NUMBER, NUMBER, NUMBER)
-        (
-            map { [$_, [table(NUMBER), table(NUMBER), table(NUMBER)]] } dtypes(
-                RANGESTR_DT, qw(
-                  new
-                  )
-            )
-        ),
-    ),
-
-    (COMPLEX_DT) => build_tree(
-
-        # Complex.method()
-        (
-            map { [$_, []] } dtypes(
-                COMPLEX_DT, qw(
-                  i
-                  e
-                  pi
-                  phi
-                  new
-                  call
-                  )
-            )
-        ),
-
-        # Complex.method(STRING|NUMBER)
-        (
-            map { [$_, [table(STRING, NUMBER)]] } dtypes(
-                COMPLEX_DT, qw(
-                  new call
-                  )
-            )
-        ),
-
-        # Complex.method(NUMBER|STRING, NUMBER|STRING)
-        (
-            map { [$_, [table(STRING, NUMBER), table(STRING, NUMBER)]] } dtypes(
-                COMPLEX_DT, qw(
-                  new call
-                  )
-            )
-        ),
-    ),
-);
+        [   [$T_MOD_NUM], qw(
+              + - / * %
+              lt gt le ge cmp eq ne and or xor
+              << >> **
+              eval ChebyshevT ChebyshevU cyclotomic
+              )
+        ],
+        [[$T_MOD], qw(chinese)],
+
+        # Mod.method(Number, Number)
+        [[$T_NUM, $T_NUM], qw(LucasU LucasV)],
+    );
+
+    _register(
+        FRACTION,
+        [   [], qw(
+              nu de abs ceil floor trunc dump float inv inc dec
+              is_mone is_nan is_one is_real is_zero
+              lift neg parts pretty round eval sgn sqr to_s to_n not
+              )
+        ],
+        [   [$T_FRAC_NUM], qw(
+              + - / * % ** << >>
+              lt gt le ge cmp eq ne and or xor
+              eval invmod round
+              )
+        ],
+        [[$T_NUM, $T_NUM], qw(powmod)],
+    );
+
+    _register(
+        GAUSS,
+        [   [], qw(
+              a b abs ceil conj dump float floor i iabs inv inc dec
+              is_imag is_mone is_one is_prime is_real is_zero
+              lift neg norm parts pretty round sgn sqr to_c to_s not eval
+              )
+        ],
+        [   [$T_GAUSS_NUM], qw(
+              + - / * % ** << >>
+              lt gt le ge cmp eq ne and or xor
+              gcd gcd_norm eval invmod is_coprime round
+              )
+        ],
+        [[$T_NUM, $T_GAUSS_NUM], qw(powmod)],
+    );
+
+    _register(
+        QUADRATIC,
+        [   [], qw(
+              a b abs ceil conj dump float floor inv inc dec not
+              is_mone is_one is_zero eval
+              lift neg norm parts trace pretty round sgn sqr to_c to_s
+              )
+        ],
+        [   [$T_QUAD_NUM], qw(
+              + - / * % ** << >>
+              lt gt le ge cmp eq ne and or xor
+              eval invmod is_coprime round divmod
+              )
+        ],
+        [[$T_NUM, $T_NUM], qw(powmod)],
+    );
+
+    _register(
+        QUATERNION,
+        [   [], qw(
+              a b c d abs ceil conj dump float floor inv inc dec not
+              is_mone is_one is_zero
+              lift neg norm parts pretty round sgn sqr to_c to_s to_gauss eval
+              )
+        ],
+        [   [$T_QUAT_NUM], qw(
+              + - / * % ** << >>
+              lt gt le ge cmp eq ne and or xor
+              eval invmod is_coprime round
+              )
+        ],
+        [[$T_NUM, $T_NUM], qw(powmod)],
+    );
+
+    _register(
+        NUMBER,
+
+        # Number.method(Mod | Gauss | Quadratic | Quaternion | Fraction)
+        [[$T_OTHER_NUM], qw(+ - * /)],
+        [   [$T_NUM], qw(
+              + - / * % %% **
+              lt gt le ge cmp eq ne and or xor
+              sigma usigma prime_sigma prime_usigma is_power
+              complex root iroot log next_pow prev_pow max min roundf
+              binomial subfactorial invmod
+              isub iadd imul idiv ipow imod
+              range to xto downto xdownto
+              shift_right shift_left
+              )
+        ],
+        [   [], qw(
+              inc dec not range
+              factorial subfactorial superfactorial hyperfactorial
+              lnsuperfactorial lnhyperfactorial
+              sqrt isqrt icbrt
+              abs int rat float complex norm conj sqr cube
+              zeta eta beta gamma Ai Li Li2 Ei
+              sigma sigma0 usigma usigma0 prime_sigma prime_usigma
+              divisors udivisors factor factor_exp
+              exp exp2 exp10 ln log log2 log10
+              sin asin sinh asinh
+              cos acos cosh acosh
+              tan atan tanh atanh
+              cot acot coth acoth
+              sec sech asec asech
+              csc csch acsc acsch
+              inf neg sign nan chr
+              i pi tau e ln2 phi EulerGamma CatalanG
+              is_zero is_one is_nan is_pos is_neg is_even is_odd
+              is_inf is_ninf is_int is_prime is_square is_power
+              sgn ceil floor length
+              ilog ilog2 ilog10
+              numerator denominator digits
+              as_bin as_oct as_hex as_rat as_frac
+              dump eval commify
+              )
+        ],
+        [[$T_NUM, $T_NUM], qw(powmod range)],
+    );
+
+    _register(BOOL, [[], qw(not is_true true false to_bool dump)],);
+
+    _register(
+        ARRAY,
+        [   [], qw(
+              first last freq len end is_empty min max sum prod
+              zip cartesian permutations derangements circular_permutations
+              sort reverse unique last_unique flatten to_s dump
+              )
+        ],
+        [   [$T_NUM], qw(
+              count index rindex exists defined contains
+              subsets partitions variations variations_with_repetition
+              combinations combinations_with_repetition nth_permutation
+              div mul rotate first last item slice sum prod
+              take_right take_left
+              )
+        ],
+        [   [$T_ARRAY], qw(
+              and or xor concat eq ne
+              contains_type contains_any contains_all
+              )
+        ],
+        [   [$T_STR], qw(
+              pack join index rindex count contains contains_type
+              reduce reduce_operator
+              )
+        ],
+        [[$T_ANY_STR], qw(reduce_operator)],
+    );
+
+    _register(RANGENUM, [[$T_NUM], qw(from to by sum add sub mul div)], [[], qw(first last reverse min max step flip sum length neg)],);
+
+    _register(RANGESTR, [[$T_NUM], qw(by add sub mul div)], [[], qw(first last reverse min max step flip length neg)],);
+
+    _register(NUMBER_DT,
+              [[],               qw(pi tau ln2 EulerGamma CatalanG e i phi nan inf ninf)],
+              [[$T_STR_NUM],     qw(new call)],
+              [[$T_NUM, $T_NUM], qw(new call)],
+              [[$T_STR, $T_NUM], qw(new call)],
+             );
+
+    _register(STRING_DT, [[$T_STR_NUM], qw(new call)]);
+
+    _register(REGEX_DT, [[$T_STR], qw(new call)], [[$T_STR, $T_STR], qw(new call)],);
+
+    _register($_, [[$T_STR], qw(new call)])
+      for (FILE_DT, PIPE_DT, BACKTICK_DT, PERL_DT, DIR_DT);
+
+    _register(GAUSS_DT, [[$T_ALL_NUM], qw(new call)], [[$T_ALL_NUM, $T_ALL_NUM], qw(new call)],);
+
+    _register(MOD_DT, [[$T_ALL_NUM, $T_ALL_NUM], qw(new call)]);
+
+    _register(FRACTION_DT, [[$T_NUM], qw(new call)], [[$T_ALL_NUM, $T_ALL_NUM], qw(new call)],);
+
+    _register(QUADRATIC_DT, [[$T_ALL_NUM, $T_ALL_NUM, $T_NUM], qw(new call)], [[$T_ALL_NUM, $T_ALL_NUM, $T_NUM, $T_NUM], qw(new call)],);
+
+    _register(QUATERNION_DT, [[$T_ALL_NUM, $T_ALL_NUM, $T_ALL_NUM, $T_ALL_NUM], qw(new call)],);
+
+    _register(RANGENUM_DT, [[$T_NUM, $T_NUM], qw(new call)], [[$T_NUM, $T_NUM, $T_NUM], qw(new call)],);
+
+    _register(RANGESTR_DT,
+              [[$T_STR, $T_STR],         qw(call)],
+              [[$T_NUM, $T_NUM],         qw(new)],
+              [[$T_STR, $T_STR, $T_NUM], qw(call)],
+              [[$T_NUM, $T_NUM, $T_NUM], qw(new)],
+             );
+
+    _register(COMPLEX_DT, [[], qw(i e pi phi new call)], [[$T_STR_NUM], qw(new call)], [[$T_STR_NUM, $T_STR_NUM], qw(new call)],);
+}
 
 # Returns true when the given value depends on the floating-point precision, which can be changed
 # at run-time (`Num!PREC = ...`): floating-point and complex numbers (Math::MPFR and Math::MPC), and
 # also the containers that hold them. Non-integer rationals are exact, but their string representation
 # depends on the precision too, therefore they are included when `$rationals` is true.
 sub _depends_on_precision {
-    my ($value, $rationals) = @_;
+    my ($value, $rationals, $seen) = @_;
 
-    if (ref($value) eq NUMBER) {
-        my $ref = ref($$value);
-        return 1 if $ref eq 'Math::MPFR' or $ref eq 'Math::MPC';
-        return ($rationals and $ref eq 'Math::GMPq' and !Math::GMPq::Rmpq_integer_p($$value));
+    my $ref = ref($value) or return 0;
+
+    if ($ref eq NUMBER) {
+        my $inner = ref($$value);
+        return 1 if $inner eq 'Math::MPFR' or $inner eq 'Math::MPC';
+        return ($rationals and $inner eq 'Math::GMPq' and !Math::GMPq::Rmpq_integer_p($$value));
     }
 
-    my $type = reftype($value) // return 0;
+    return 0 if $ref eq STRING or $ref eq BOOL or $ref eq REGEX or $ref eq 'Math::GMPz';
+    return 1 if $ref eq 'Math::MPFR' or $ref eq 'Math::MPC';
+    return (($rationals and !Math::GMPq::Rmpq_integer_p($value)) ? 1 : 0) if $ref eq 'Math::GMPq';
 
-    foreach my $item ($type eq 'ARRAY' ? @$value : $type eq 'HASH' ? values(%$value) : ()) {
-        return 1 if _depends_on_precision($item, $rationals);
+    my $type = reftype($value);
+    if ($type eq 'ARRAY' or $type eq 'HASH') {
+        my $id = refaddr($value);
+        if ($seen) {
+            return 0 if $seen->{$id}++;
+        }
+        else {
+            $seen = {$id => 1};
+        }
+
+        foreach my $item ($type eq 'ARRAY' ? @$value : values(%$value)) {
+            return 1 if _depends_on_precision($item, $rationals, $seen);
+        }
     }
 
     return 0;
 }
 
-my %addr;
+sub _any_depends_on_precision {
+    my ($values, $rationals) = @_;
+
+    foreach my $value (@$values) {
+        return 1 if _depends_on_precision($value, $rationals);
+    }
+
+    return 0;
+}
+
+sub _opt_if_with {
+    my ($self, $obj, $key) = @_;
+
+    foreach my $branch (@{$obj->{$key}}) {
+        $branch->{block}{code} = {$self->optimize($branch->{block}{code})};
+        $branch->{expr} = {$self->optimize($branch->{expr})};
+    }
+    if (exists $obj->{else}) {
+        $obj->{else}{block}{code} = {$self->optimize($obj->{else}{block}{code})};
+    }
+}
+
+my $opt_value_once = sub {
+    my ($self, $obj) = @_;
+    return if !exists($obj->{value}) || $self->{_addr}{refaddr($obj)}++;
+    $obj->{value} = {$self->optimize($obj->{value})};
+};
+
+my $opt_block_code_once = sub {
+    my ($self, $obj) = @_;
+    return if $self->{_addr}{refaddr($obj)}++;
+    $obj->{block}{code} = {$self->optimize($obj->{block}{code})};
+};
+
+my $opt_expr_and_block = sub {
+    my ($self, $obj) = @_;
+    $obj->{expr} = {$self->optimize($obj->{expr})};
+    $obj->{block}{code} = {$self->optimize($obj->{block}{code})};
+};
+
+my $opt_expr_field = sub {
+    my ($self, $obj) = @_;
+    $obj->{expr} = {$self->optimize($obj->{expr})};
+};
+
+my %NODE_HANDLERS = (
+    'Sidef::Variable::Variable' => sub {
+        my ($self, $obj) = @_;
+        my $type = $obj->{type};
+        return if $type ne 'func' && $type ne 'method';
+        return if $self->{_addr}{refaddr($obj)}++;
+        $obj->{value} = $self->optimize_expr({self => $obj->{value}});
+    },
+    'Sidef::Variable::Static' => $opt_value_once,
+    'Sidef::Variable::Const'  => $opt_value_once,
+    'Sidef::Variable::Define' => $opt_value_once,
+    'Sidef::Variable::Init'   => sub {
+        my ($self, $obj) = @_;
+        return if !exists($obj->{args}) || $self->{_addr}{refaddr($obj)}++;
+        $obj->{args} = {$self->optimize($obj->{args})};
+    },
+    'Sidef::Variable::ClassInit'   => $opt_block_code_once,
+    'Sidef::Types::Block::Do'      => $opt_block_code_once,
+    'Sidef::Types::Block::Loop'    => $opt_block_code_once,
+    'Sidef::Types::Block::Given'   => $opt_block_code_once,
+    'Sidef::Types::Block::Gather'  => $opt_block_code_once,
+    'Sidef::Types::Block::When'    => $opt_block_code_once,
+    'Sidef::Types::Block::Case'    => $opt_block_code_once,
+    'Sidef::Types::Block::Default' => $opt_block_code_once,
+    'Sidef::Types::Block::Try'     => sub {
+        my ($self, $obj) = @_;
+        return if $self->{_addr}{refaddr($obj)}++;
+        $obj->{try}{code}   = {$self->optimize($obj->{try}{code})};
+        $obj->{catch}{code} = {$self->optimize($obj->{catch}{code})} if defined($obj->{catch});
+    },
+    'Sidef::Types::Block::BlockInit' => sub {
+        my ($self, $obj) = @_;
+        return if $self->{_addr}{refaddr($obj)}++;
+        $obj->{code} = {$self->optimize($obj->{code})};
+    },
+    'Sidef::Types::Array::HCArray' => sub {
+        my ($self, $obj) = @_;
+        foreach my $item (@$obj) {
+            $item = $self->optimize_expr($item) if ref($item) eq 'HASH';
+        }
+    },
+    'Sidef::Types::Block::If'    => sub { _opt_if_with($_[0], $_[1], 'if') },
+    'Sidef::Types::Block::With'  => sub { _opt_if_with($_[0], $_[1], 'with') },
+    'Sidef::Types::Block::ForIn' => sub {
+        my ($self, $obj) = @_;
+        foreach my $loop (@{$obj->{loops}}) {
+            $loop->{expr} = {$self->optimize($loop->{expr})};
+        }
+        $obj->{block}{code} = {$self->optimize($obj->{block}{code})};
+    },
+    'Sidef::Types::Block::While'   => $opt_expr_and_block,
+    'Sidef::Types::Block::ForEach' => $opt_expr_and_block,
+    'Sidef::Types::Block::CFor'    => sub {
+        my ($self, $obj) = @_;
+        foreach my $item (@{$obj->{expr}}) {
+            $item = {$self->optimize($item)};
+        }
+        $obj->{block}{code} = {$self->optimize($obj->{block}{code})};
+    },
+    'Sidef::Variable::NamedParam' => sub {
+        my ($self, $obj) = @_;
+        $obj->{value} = [map { {main => [$self->optimize_expr({self => $_})]} } @{$obj->{value}}];
+    },
+    'Sidef::Meta::PrefixMethod' => $opt_expr_field,
+    'Sidef::Types::Block::Take' => $opt_expr_field,
+    'Sidef::Meta::Assert'       => sub {
+        my ($self, $obj) = @_;
+        $obj->{arg} = {$self->optimize($obj->{arg})};
+    },
+    'Sidef::Meta::Module' => sub {
+        my ($self, $obj) = @_;
+        $obj->{block}{code} = {$self->optimize($obj->{block}{code})};
+    },
+    'Sidef::Meta::Included' => sub {
+        my ($self, $obj) = @_;
+        foreach my $info (@{$obj->{included}}) {
+            $info->{ast} = {$self->optimize($info->{ast})};
+        }
+    },
+    'Sidef::Types::Bool::Ternary' => sub {
+        my ($self, $obj) = @_;
+        $obj->{cond}  = {$self->optimize($obj->{cond})};
+        $obj->{true}  = {$self->optimize($obj->{true})};
+        $obj->{false} = {$self->optimize($obj->{false})};
+    },
+);
+
+sub _optimize_args {
+    my ($self, $items) = @_;
+
+    return [
+        map {
+            my $ref = ref($_);
+                $ref eq 'HASH' ? {$self->optimize($_)}
+              : $ref           ? $self->optimize_expr({self => $_})
+              :                  $_;
+          } @$items
+    ];
+}
 
 sub new {
-    my (undef, %opts) = @_;
-    undef(%addr);    # reset the %addr hash
-    bless \%opts, __PACKAGE__;
+    my ($class, %opts) = @_;
+    $opts{_addr} = {};
+    bless \%opts, $class;
 }
 
 sub optimize_expr {
@@ -1291,372 +633,205 @@ sub optimize_expr {
         return $expr;    # already an object
     }
 
-    my $obj = $expr->{self};
-
-    # Self obj
-    my $ref = ref($obj);
-    if ($ref eq 'HASH') {
-        $obj = $self->optimize($obj);
-    }
-    elsif ($ref eq 'Sidef::Variable::Variable') {
-        if ($obj->{type} eq 'var') {
-            ## ok
+    my $self_obj = $expr->{self};
+    if (my $ref = ref($self_obj)) {
+        if ($ref eq 'HASH') {
+            $self_obj = $self->optimize($self_obj);
         }
-        elsif ($obj->{type} eq 'func' or $obj->{type} eq 'method') {
-            if ($addr{refaddr($obj)}++) {
-                ## ok
-            }
-            else {
-                $obj->{value} = $self->optimize_expr({self => $obj->{value}});
-            }
+        elsif (my $handler = $NODE_HANDLERS{$ref}) {
+            $handler->($self, $self_obj);
         }
-    }
-    elsif (($ref eq 'Sidef::Variable::Static' or $ref eq 'Sidef::Variable::Const' or $ref eq 'Sidef::Variable::Define')
-           and exists($obj->{value})) {
-        if ($addr{refaddr($obj)}++) {
-            ## ok
-        }
-        else {
-            $obj->{value} = {$self->optimize($obj->{value})};
-        }
-    }
-    elsif ($ref eq 'Sidef::Variable::Init') {
-        if ($addr{refaddr($obj)}++) {
-            ## ok
-        }
-        else {
-            if (exists $obj->{args}) {
-                $obj->{args} = {$self->optimize($obj->{args})};
-            }
-        }
-    }
-    elsif (   $ref eq 'Sidef::Variable::ClassInit'
-           or $ref eq 'Sidef::Types::Block::Do'
-           or $ref eq 'Sidef::Types::Block::Loop'
-           or $ref eq 'Sidef::Types::Block::Given'
-           or $ref eq 'Sidef::Types::Block::Gather'
-           or $ref eq 'Sidef::Types::Block::When'
-           or $ref eq 'Sidef::Types::Block::Case'
-           or $ref eq 'Sidef::Types::Block::Default') {
-        if ($addr{refaddr($obj)}++) {
-            ## ok
-        }
-        else {
-            $obj->{block}{code} = {$self->optimize($obj->{block}{code})};
-        }
-    }
-    elsif ($ref eq 'Sidef::Types::Block::Try') {
-        if ($addr{refaddr($obj)}++) {
-            ## ok
-        }
-        else {
-            $obj->{try}{code}   = {$self->optimize($obj->{try}{code})};
-            $obj->{catch}{code} = {$self->optimize($obj->{catch}{code})} if defined($obj->{catch});
-        }
-    }
-    elsif ($ref eq 'Sidef::Types::Block::BlockInit') {
-        if ($addr{refaddr($obj)}++) {
-            ## ok
-        }
-        else {
-            $obj->{code} = {$self->optimize($obj->{code})};
-        }
-    }
-    elsif ($ref eq 'Sidef::Types::Array::HCArray') {
-
-        #~ my $has_expr = 0;
-
-        foreach my $i (0 .. $#{$obj}) {
-            if (ref($obj->[$i]) eq 'HASH') {
-                $obj->[$i] = $self->optimize_expr($obj->[$i]);
-
-                #~ $has_expr ||= ref($obj->[$i]) eq 'HASH';
-            }
-        }
-
-        # Has no expressions, so let's convert it into an Array
-        #~ if (not $has_expr) {
-        #~ #$obj = Sidef::Types::Array::Array->new(@{$obj});
-        #~ bless $obj, 'Sidef::Types::Array::Array';
-        #~ }
-    }
-    elsif ($ref eq 'Sidef::Types::Block::If') {
-        foreach my $i (0 .. $#{$obj->{if}}) {
-            $obj->{if}[$i]{block}{code} = {$self->optimize($obj->{if}[$i]{block}{code})};
-            $obj->{if}[$i]{expr} = {$self->optimize($obj->{if}[$i]{expr})};
-        }
-        if (exists $obj->{else}) {
-            $obj->{else}{block}{code} = {$self->optimize($obj->{else}{block}{code})};
-        }
-    }
-    elsif ($ref eq 'Sidef::Types::Block::With') {
-        foreach my $i (0 .. $#{$obj->{with}}) {
-            $obj->{with}[$i]{block}{code} = {$self->optimize($obj->{with}[$i]{block}{code})};
-            $obj->{with}[$i]{expr} = {$self->optimize($obj->{with}[$i]{expr})};
-        }
-        if (exists $obj->{else}) {
-            $obj->{else}{block}{code} = {$self->optimize($obj->{else}{block}{code})};
-        }
-    }
-    elsif ($ref eq 'Sidef::Types::Block::ForIn') {
-        foreach my $loop (@{$obj->{loops}}) {
-            $loop->{expr} = {$self->optimize($loop->{expr})};
-        }
-
-        $obj->{block}{code} = {$self->optimize($obj->{block}{code})};
-    }
-    elsif (   $ref eq 'Sidef::Types::Block::While'
-           or $ref eq 'Sidef::Types::Block::ForEach') {
-        $obj->{expr} = {$self->optimize($obj->{expr})};
-        $obj->{block}{code} = {$self->optimize($obj->{block}{code})};
-    }
-    elsif ($ref eq 'Sidef::Types::Block::CFor') {
-        foreach my $i (0 .. $#{$obj->{expr}}) {
-            $obj->{expr}[$i] = {$self->optimize($obj->{expr}[$i])};
-        }
-        $obj->{block}{code} = {$self->optimize($obj->{block}{code})};
-    }
-    elsif ($ref eq 'Sidef::Variable::NamedParam') {
-        $obj->{value} = [map { {main => [$self->optimize_expr({self => $_})]} } @{$obj->{value}}];
-    }
-    elsif ($ref eq 'Sidef::Meta::PrefixMethod') {
-        $obj->{expr} = {$self->optimize($obj->{expr})};
-    }
-    elsif ($ref eq 'Sidef::Types::Block::Take') {
-        $obj->{expr} = {$self->optimize($obj->{expr})};
-    }
-    elsif ($ref eq 'Sidef::Meta::Assert') {
-        $obj->{arg} = {$self->optimize($obj->{arg})};
-    }
-    elsif ($ref eq 'Sidef::Meta::Module') {
-        $obj->{block}{code} = {$self->optimize($obj->{block}{code})};
-    }
-    elsif ($ref eq 'Sidef::Meta::Included') {
-        foreach my $info (@{$obj->{included}}) {
-            $info->{ast} = {$self->optimize($info->{ast})};
-        }
-    }
-    elsif ($ref eq 'Sidef::Types::Bool::Ternary') {
-        $obj->{cond}  = {$self->optimize($obj->{cond})};
-        $obj->{true}  = {$self->optimize($obj->{true})};
-        $obj->{false} = {$self->optimize($obj->{false})};
     }
 
-    if (not exists($expr->{ind}) and not exists($expr->{call})) {
-        return (ref($obj) eq 'HASH' ? {self => $obj} : $obj);
-    }
+    my $has_ind  = exists($expr->{ind});
+    my $has_call = exists($expr->{call});
 
-    $obj = {
-            self => $obj,
-            (exists($expr->{ind})  ? (ind  => []) : ()),
-            (exists($expr->{call}) ? (call => []) : ()),
-           };
+    if (!$has_ind && !$has_call) {
+        return (ref($self_obj) eq 'HASH' ? {self => $self_obj} : $self_obj);
+    }
 
     # Array and hash indices
-    if (exists $expr->{ind}) {
-        foreach my $i (0 .. $#{$expr->{ind}}) {
-            my $ind = $expr->{ind}[$i];
-            if (exists $ind->{array}) {
-                $obj->{ind}[$i]{array} = [map { ref($_) eq 'HASH' ? $self->optimize_expr($_) : $_ } @{$ind->{array}}];
-            }
-            else {
-                $obj->{ind}[$i]{hash} = [map { ref($_) eq 'HASH' ? $self->optimize_expr($_) : $_ } @{$ind->{hash}}];
-            }
-        }
+    my $ind_opt;
+    if ($has_ind) {
+        $ind_opt = [
+            map {
+                my $kind = exists($_->{array}) ? 'array' : 'hash';
+                scalar {$kind => [map { ref($_) eq 'HASH' ? $self->optimize_expr($_) : $_ } @{$_->{$kind}}]};
+            } @{$expr->{ind}}
+        ];
     }
 
-    # Method call on the self obj (+optional arguments)
-    if (exists $expr->{call}) {
+    if (!$has_call) {
+        return {self => $self_obj, ind => $ind_opt};
+    }
 
-        my $count   = 0;
-        my $ref_obj = ref($obj->{self});
+    # Method calls on self (+ optional arguments / blocks)
+    state $unary_methods = {
+                            '-' => 'neg',
+                            '√' => 'sqrt',
+                            '~' => 'not',
+                            '^' => 'range',
+                            '+' => undef,
+                           };
 
-        foreach my $i (0 .. $#{$expr->{call}}) {
+    my @new_calls;
+    my $ref_obj   = ref($self_obj) || undef;
+    my $last_call = $#{$expr->{call}};
 
-            my $call = $expr->{call}[$i];
+    foreach my $i (0 .. $last_call) {
+        my $call   = $expr->{call}[$i];
+        my $method = $call->{method};
+        my $new_call;
 
-            # Method call
-            my $method = $call->{method};
+        if (defined $method) {
+            if (ref($method) eq 'HASH') {
+                $method = $self->optimize_expr($method) // {self => {}};
 
-            if (defined $method) {
-                if (ref($method) eq 'HASH') {
-                    $method = $self->optimize_expr($method) // {self => {}};
-
-                    # Optimize `obj.("method")` to `obj.method`
-                    if (ref($method) eq 'Sidef::Types::String::String') {
-                        $method = $$method;
-                    }
-                }
-
-                if (ref($obj) ne 'HASH') {
-                    $obj = {self => $obj};
-                }
-
-                $obj->{call}[$i] = {method => $method};
-            }
-            elsif (exists $call->{keyword}) {
-                $obj->{call}[$i] = {keyword => $call->{keyword}};
-            }
-
-            # Method arguments
-            if (exists $call->{arg}) {
-
-                state $unary_methods = {
-                                        '-' => 'neg',
-                                        '√' => 'sqrt',
-                                        '~' => 'not',
-                                        '^' => 'range',
-                                        '+' => undef,
-                                       };
-
-                my $unary_optimized = 0;
-
-                if (    defined($ref_obj)
-                    and $ref_obj eq 'Sidef::Operator::Unary'
-                    and exists($unary_methods->{$method})
-                    and scalar(@{$call->{arg}}) == 1) {
-                    my $arg = $call->{arg}[0];
-                    my $opt_obj = $self->optimize_expr(
-                                                       {
-                                                        self => $arg,
-                                                        (defined($unary_methods->{$method}) ? (call => [{method => $unary_methods->{$method}}]) : ())
-                                                       }
-                                                      );
-                    if (($method eq '+') ? (ref($opt_obj) ne 'HASH') : 1) {
-                        $obj             = $opt_obj;
-                        $unary_optimized = 1;
-                    }
-                }
-
-                if (!$unary_optimized) {
-                    foreach my $j (0 .. $#{$call->{arg}}) {
-                        my $arg = $call->{arg}[$j];
-                        push @{$obj->{call}[$i]{arg}},
-                            ref($arg) eq 'HASH' ? {$self->optimize($arg)}
-                          : ref($arg)           ? $self->optimize_expr({self => $arg})
-                          :                       $arg;
-                    }
+                # Optimize `obj.("method")` to `obj.method`
+                if (ref($method) eq STRING) {
+                    $method = $$method;
                 }
             }
-
-            # Block
-            if (exists $call->{block}) {
-                foreach my $j (0 .. $#{$call->{block}}) {
-                    my $arg = $call->{block}[$j];
-                    push @{$obj->{call}[$i]{block}},
-                        ref $arg eq 'HASH' ? {$self->optimize($arg)}
-                      : ref($arg)          ? $self->optimize_expr({self => $arg})
-                      :                      $arg;
-                }
-            }
-
-            #
-            ## Constant folding support
-            #
-            my $optimized = 0;
-            if (    defined($ref_obj)
-                and exists($rules{$ref_obj})
-                and !ref($method)) {
-
-                my $code = ($cache{join(' ', $ref_obj, $method)} //= UNIVERSAL::can($ref_obj, $method));
-
-                if (defined $code) {
-                    my $obj_call = $obj->{call}[$i];
-
-                    my $ref = $rules{$ref_obj};
-                    if (exists($ref->{$code}) and (exists($obj_call->{arg}) ? ($#{$obj_call->{arg}} == 0) : 1)) {
-                        $ref = $ref->{$code};
-
-                        my @args = (
-                                      exists($obj_call->{arg})
-                                    ? ref($obj_call->{arg}[0]) eq 'HASH'
-                                          ? @{(values(%{$obj_call->{arg}[0]}))[0]}
-                                          : $obj_call->{arg}[0]
-                                    : ()
-                                   );
-
-                        if (exists $ref->{$#args}) {
-                            $ref = $ref->{$#args};
-                            my $ok = 1;
-                            foreach my $arg (@args) {
-                                if (exists $ref->{ref($arg)}) {
-                                    $ref = $ref->{ref($arg)};
-                                }
-                                else {
-                                    $ok = 0;
-                                    last;
-                                }
-                            }
-
-                            my @inputs = ($obj->{self}, @args);
-
-                            if ($ok and !grep { _depends_on_precision($_) } @inputs) {
-                                my $invocant = exists($dt_table{$ref_obj}) ? $dt_table{$ref_obj} : $obj->{self};
-                                my $result   = $invocant->$code(@args);
-
-                                # A string computed from a rational number also depends on the precision
-                                my $inexact = _depends_on_precision($result)
-                                  || (ref($result) eq STRING and grep { _depends_on_precision($_, 1) } @inputs);
-
-                                if (!$inexact) {
-                                    $obj->{self} = $result;
-                                    $ref_obj     = ref($result);
-                                    $optimized   = 1;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if ($optimized) {
-                ++$count;
-            }
-            else {
-                undef $ref_obj;
-            }
+            $new_call = {method => $method};
+        }
+        elsif (exists $call->{keyword}) {
+            $new_call = {keyword => $call->{keyword}};
+        }
+        else {
+            $new_call = {};
         }
 
-        if ($count > 0) {
-            if ($count == @{$obj->{call}}) {
-                if (not exists $expr->{ind}) {
-                    return $obj->{self};
+        # Unary operator simplification (e.g. `-5` -> `5.neg`)
+        if (    defined($ref_obj)
+            and $ref_obj eq 'Sidef::Operator::Unary'
+            and defined($method)
+            and !ref($method)
+            and exists($unary_methods->{$method})
+            and exists($call->{arg})
+            and !exists($call->{block})
+            and @{$call->{arg}} == 1) {
+
+            my $umethod = $unary_methods->{$method};
+            my $opt_obj = $self->optimize_expr(
+                                               {
+                                                self => $call->{arg}[0],
+                                                (defined($umethod) ? (call => [{method => $umethod}]) : ()),
+                                               }
+                                              );
+
+            if ($method ne '+' || ref($opt_obj) ne 'HASH') {
+                if (ref($opt_obj) ne 'HASH') {
+                    $self_obj = $opt_obj;
+                    $ref_obj  = ref($opt_obj) || undef;
+                    next;
+                }
+
+                if (!$ind_opt && $i == $last_call) {
+                    return $opt_obj;
+                }
+
+                if (exists $opt_obj->{ind}) {
+                    $self_obj = $opt_obj;
+                    undef $ref_obj;
                 }
                 else {
-                    delete $obj->{call};
+                    $self_obj = $opt_obj->{self};
+                    push @new_calls, @{$opt_obj->{call}} if exists $opt_obj->{call};
+                    undef $ref_obj;
+                }
+                next;
+            }
+        }
+
+        $new_call->{arg}   = $self->_optimize_args($call->{arg})   if exists $call->{arg};
+        $new_call->{block} = $self->_optimize_args($call->{block}) if exists $call->{block};
+
+        # Constant folding
+        if (    defined($ref_obj)
+            and defined($method)
+            and !ref($method)
+            and !exists($new_call->{block})
+            and defined(my $rule = _lookup_rule($ref_obj, $method))) {
+
+            my @args;
+            my $arg_ok = 1;
+
+            if (exists $new_call->{arg}) {
+                if (@{$new_call->{arg}} == 1) {
+                    my $first = $new_call->{arg}[0];
+                    if (ref($first) eq 'HASH') {
+                        if (keys(%$first) == 1) {
+                            my ($vals) = values(%$first);
+                            @args = @$vals if ref($vals) eq 'ARRAY';
+                        }
+                        else {
+                            $arg_ok = 0;
+                        }
+                    }
+                    else {
+                        @args = ($first);
+                    }
+                }
+                else {
+                    $arg_ok = 0;
                 }
             }
-            else {
-                splice(@{$obj->{call}}, 0, $count);
+
+            my ($code, $by_arity) = @$rule;
+            if ($arg_ok && _match_rule($by_arity, \@args)) {
+                my @inputs = ($self_obj, @args);
+
+                if (!_any_depends_on_precision(\@inputs, 0)) {
+                    my $invocant = $dt_table{$ref_obj} // $self_obj;
+                    my $result   = $invocant->$code(@args);
+
+                    # A string computed from a rational number also depends on the precision
+                    my $inexact = _depends_on_precision($result, 0)
+                      || (ref($result) eq STRING && _any_depends_on_precision(\@inputs, 1));
+
+                    if (!$inexact) {
+                        $self_obj = $result;
+                        $ref_obj  = ref($result) || undef;
+                        next;
+                    }
+                }
             }
         }
+
+        push @new_calls, $new_call;
+        undef $ref_obj;
     }
 
-    # Concept for converting small RangeNumber objects into arrays
-    # (disabled for now, as it breaks some code)
-    if (0 and ref($obj->{self}) eq RANGENUM) {
-        state $range_len_limit = Sidef::Types::Number::Number::_set_int(100);
-        if ($obj->{self}->len->le($range_len_limit)) {
-            $obj->{self} = $obj->{self}->to_a;
-        }
+    if (!@new_calls) {
+        return $ind_opt
+          ? {self => $self_obj, ind => $ind_opt}
+          : (ref($self_obj) eq 'HASH' ? {self => $self_obj} : $self_obj);
     }
 
-    return $obj;
+    return {
+            self => $self_obj,
+            ($ind_opt ? (ind => $ind_opt) : ()),
+            call => \@new_calls,
+           };
 }
 
 sub optimize {
     my ($self, $struct) = @_;
 
     my %opt_struct;
-    my @classes = keys %{$struct};
+    my $last_class;
 
-    foreach my $class (@classes) {
-        foreach my $i (0 .. $#{$struct->{$class}}) {
-            push @{$opt_struct{$class}}, scalar $self->optimize_expr($struct->{$class}[$i]);
+    foreach my $class (keys %{$struct}) {
+        $last_class = $class;
+        my $items = $struct->{$class};
+        if (@$items) {
+            $opt_struct{$class} = [map { scalar $self->optimize_expr($_) } @$items];
         }
     }
 
-    wantarray ? %opt_struct : ($#{$opt_struct{$classes[-1]}} > 0) ? \%opt_struct : $opt_struct{$classes[-1]}[-1];
+    wantarray                                                      ? %opt_struct
+      : (defined($last_class) && exists($opt_struct{$last_class})) ? (@{$opt_struct{$last_class}} > 1 ? \%opt_struct : $opt_struct{$last_class}[-1])
+      :                                                              undef;
 }
 
 1;
