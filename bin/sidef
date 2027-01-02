@@ -212,9 +212,11 @@ else {
 
     $code // exit 2;
 
-    my $sidef = Sidef->new(opt        => \%args,
+    my $sidef = Sidef->new(
+                           opt        => \%args,
                            name       => $script_name,
-                           parser_opt => {(defined($args{c}) ? (frozen => {}) : ())});
+                           parser_opt => {((defined($args{c}) or ($args{R} // '') eq 'Perl') ? (frozen => {}) : ())}
+                          );
 
     # Dump the AST
     if (defined $args{D}) {
@@ -237,6 +239,9 @@ else {
               . "binmode(STDIN, ':utf8');\n"
               . "binmode(STDOUT, ':utf8');\n"
               . "binmode(STDERR, ':utf8') if \$^P == 0;\n";
+
+            # `eval` needs the parser and the deparser at run-time
+            $header .= runtime_parser_setup($sidef, $code, $deparsed) if $Sidef::NEEDS_PARSER;
 
             $deparsed = $header . $deparsed;
         }
@@ -1486,10 +1491,10 @@ sub dump_ast {
     }
 }
 
-# The main part of a compiled program that needs the parser at run-time (`eval`): the state of the parser
-# can't be serialized, so the program includes the source code, which is compiled when it is executed.
-sub runtime_compiled_program {
-    my ($sidef, $code) = @_;
+# Returns the Perl code that declares the source code of the program and creates a Sidef object,
+# for the programs that need the parser at run-time (`eval`).
+sub runtime_sidef_object {
+    my ($sidef, $code, %opt) = @_;
 
     require Data::Dumper;
 
@@ -1500,27 +1505,70 @@ sub runtime_compiled_program {
     my $terminator = 'SIDEF_SOURCE_CODE';
     $terminator .= '_' while $code =~ /^\Q$terminator\E$/m;
 
-    my $name   = $dump->($sidef->{name});
-    my $frozen = $dump->($sidef->{parser}{frozen});
-    my $level  = defined($args{O}) ? (', O => ' . $dump->($args{O})) : '';
+    my $name    = $dump->($sidef->{name});
+    my $frozen  = $dump->($sidef->{parser}{frozen});
+    my $options = join(', ', map { "$_ => " . $dump->($opt{$_}) } grep { defined $opt{$_} } sort keys %opt);
 
-    return <<"PROGRAM";
-# This program uses the Sidef parser at run-time (see `eval`),
-# therefore it is compiled from its source code when it is executed.
-
+    return <<"PERL";
 chomp(my \$code = <<'$terminator');
 $code
 $terminator
 
 my \$sidef = Sidef->new(
     name       => $name,
-    opt        => {c => 1$level},
+    opt        => {$options},
     parser_opt => {frozen => $frozen},
 );
+PERL
+}
 
-\$sidef->execute_code(\$code);
-die \$@ if \$@;
-PROGRAM
+# The main part of a program compiled with `-c`: the state of the parser can't be serialized,
+# so the program includes the source code, which is compiled when it is executed.
+sub runtime_compiled_program {
+    my ($sidef, $code) = @_;
+
+    return
+        "# This program uses the Sidef parser at run-time (see `eval`),\n"
+      . "# therefore it is compiled from its source code when it is executed.\n\n"
+      . runtime_sidef_object($sidef, $code, c => 1, O => $args{O})
+      . "\n\$sidef->execute_code(\$code);\ndie \$\@ if \$\@;\n";
+}
+
+# Used by `-Rperl`: the generated code is executed as it is, but first the program is compiled again
+# (without executing it), which recreates the state of the parser and of the deparser, used by `eval`.
+sub runtime_parser_setup {
+    my ($sidef, $code, $perl_code) = @_;
+
+    require Data::Dumper;
+    require Digest::MD5;
+    require Encode;
+
+    my $deparser = $sidef->{Perl}{deparser};
+    my $env      = Data::Dumper->new([$deparser->{environment_name}])->Terse(1)->Useqq(1)->Indent(0)->Dump;
+
+    # The checksum of the generated code
+    my $md5 = Digest::MD5::md5_hex(Encode::encode_utf8($perl_code));
+
+    return
+        "\n# The state of the parser and of the deparser, which is needed by `eval`\n{\nuse utf8;\n\n"
+      . runtime_sidef_object($sidef, $code, R => 'Perl', O => $args{O})
+      . <<"PERL";
+
+require Digest::MD5;
+require Encode;
+
+\$sidef->{environment_name} = $env;
+my \$deparsed  = \$sidef->compile_ast(\$sidef->parse_code(\$code), 'Perl');
+my \$perl_code = "package \$sidef->{environment_name} {\$deparsed}\\n";
+
+Digest::MD5::md5_hex(Encode::encode_utf8(\$perl_code)) eq '$md5'
+  or die "[ERROR] The generated code does not match this version of Sidef. Please run `sidef -Rperl` again.\\n";
+
+\$Sidef::PARSER   = \$sidef->{parser};
+\$Sidef::DEPARSER = \$sidef->{Perl}{deparser};
+}
+
+PERL
 }
 
 sub compile_to_perl {

@@ -613,12 +613,13 @@ sub _class_package {
     return $self->_named_package($class);
 }
 
-# The key of the declaration of a class, in the registry of Sidef::Object::Class.
-# It depends only on the object of the AST, which makes it valid across deparsers
-# (the interactive mode deparses every line with a new deparser).
+# The key of the declaration of a class (or struct), in the registry of Sidef::Object::Class.
+# It is stored in the object of the AST, which makes it valid across deparsers, and it doesn't
+# depend on memory addresses, therefore it is the same every time the program is compiled.
 sub _class_key {
-    my ($self, $class) = @_;
-    return 'class#' . refaddr($class);
+    my ($self, $class, $type) = @_;
+    state $count = 0;
+    return ($class->{decl_key} //= join('#', $type // 'class', $self->{environment_name}, ++$count));
 }
 
 # The Perl type (a package) that corresponds to an object of the AST
@@ -1710,7 +1711,7 @@ sub _node_struct {
 
     return 'do{'
       . $self->_declare_call(
-                             key     => 'struct#' . refaddr($obj),
+                             key     => $self->_class_key($obj, 'struct'),
                              package => $package,
                              type    => 'struct',
                              params  => $obj->{vars} // [],
@@ -1814,8 +1815,7 @@ sub _node_assert {
     my ($min, $max) = $act eq 'assert' ? (1, 2) : (2, 3);
 
     if (@args < $min or @args > $max) {
-        die "[ERROR] Incorrect number of arguments for $act() at $obj->{file} line $obj->{line} "
-          . "(expected $min or $max arguments)\n";
+        die "[ERROR] Incorrect number of arguments for $act() at $obj->{file} line $obj->{line} " . "(expected $min or $max arguments)\n";
     }
 
     my $header = $self->_dump_string("$obj->{source} failed at $obj->{file} line $obj->{line}\n");
@@ -1834,7 +1834,7 @@ sub _node_assert {
         map {
             my $label = sprintf('  %-9s', "$labels[$_]:");
             qq~"$label" . (!defined($names[$_]) ? "nil" : ref($names[$_]) && UNIVERSAL::can($names[$_], "dump") ? $names[$_]\->dump : $names[$_]) . "\\n"~
-        } 0 .. $#names
+          } 0 .. $#names
     );
 
     my $test =
@@ -1842,10 +1842,7 @@ sub _node_assert {
       : $act eq 'assert_eq' ? "$names[0] eq $names[1]"
       :                       "!($names[0] eq $names[1])";
 
-    return
-        'do{'
-      . join('', map { "my $names[$_] = do{$args[$_]};" } 0 .. $#names)
-      . "$test or CORE::die($header . $message . $values)}";
+    return 'do{' . join('', map { "my $names[$_] = do{$args[$_]};" } 0 .. $#names) . "$test or CORE::die($header . $message . $values)}";
 }
 
 sub _node_error {
@@ -1870,7 +1867,7 @@ sub _node_eval {
     my ($self, $obj) = @_;
 
     my $id = $self->_id($obj);
-    $Sidef::EVALS{$id}   = $obj;
+    $Sidef::EVALS{$id} = $obj;
     $Sidef::NEEDS_PARSER = 1;      # see `sidef -c`
 
     return "eval(Sidef::Deparse::Perl::__eval__($id, do{my\$o=" . $self->deparse_args($obj->{expr}) . ';"$o"}))';

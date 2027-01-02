@@ -323,8 +323,8 @@ package Sidef {
                 $deparsed = "package $self->{environment_name} {$deparsed}\n";
             }
 
-            # Don't store code that contains eval()
-            if (keys(%EVALS) == $evals_num) {
+            # Don't store code that contains eval() or uses the parser
+            if (keys(%EVALS) == $evals_num and not $NEEDS_PARSER) {
                 $self->dbm_store($lang, $md5, Encode::encode_utf8($deparsed));
             }
 
@@ -352,9 +352,11 @@ package Sidef {
         my $pm     = ($module =~ s{::}{/}gr . '.pm');
 
         require $pm;
-        $self->{$lang}{deparser} = $module->new(opt              => $self->{opt},
+        $self->{$lang}{deparser} = $module->new(
+                                                opt              => $self->{opt},
                                                 environment_name => $self->{environment_name} // '',
-                                                %opts);
+                                                %opts
+                                               );
 
         scalar $self->{$lang}{deparser}->deparse($ast);
     }

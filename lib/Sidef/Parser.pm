@@ -1649,7 +1649,7 @@ sub parse_init_vars {
         }
 
         if ($var_name eq '') {
-            $obj->{name} = '__ANON__' . refaddr($obj);
+            $obj->{name} = '__ANON__' . ++$self->{anon_count};
         }
 
         push @var_objs, $obj;
