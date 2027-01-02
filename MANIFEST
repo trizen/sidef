@@ -1262,3 +1262,4 @@ utils/test_parser.pl
 'utils/Web interface/js/jquery-3.6.0.min.js'
 'utils/Web interface/js/main.js'
 'utils/Web interface/js/tabby.js'
+xt/compile_eval.t

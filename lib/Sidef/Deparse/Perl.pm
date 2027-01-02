@@ -1773,7 +1773,10 @@ sub _node_data {
     return $self->_filehandle_constant('DATA', qq{do{open my \$fh, '<:utf8', \\$data; \$fh}});
 }
 
-sub _node_parser { '$Sidef::PARSER' }
+sub _node_parser {
+    $Sidef::NEEDS_PARSER = 1;    # see `sidef -c`
+    return '$Sidef::PARSER';
+}
 
 # A value from the history of the interactive mode: #1
 sub _node_history {
@@ -1867,7 +1870,8 @@ sub _node_eval {
     my ($self, $obj) = @_;
 
     my $id = $self->_id($obj);
-    $Sidef::EVALS{$id} = $obj;
+    $Sidef::EVALS{$id}   = $obj;
+    $Sidef::NEEDS_PARSER = 1;      # see `sidef -c`
 
     return "eval(Sidef::Deparse::Perl::__eval__($id, do{my\$o=" . $self->deparse_args($obj->{expr}) . ';"$o"}))';
 }

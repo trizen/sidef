@@ -10,6 +10,7 @@ package Sidef {
 
     our %INCLUDED;           # will keep track of included modules
     our %EVALS;              # will contain info required for eval()
+    our $NEEDS_PARSER;       # true when the generated code uses the parser at run-time
     our @HISTORY;            # the results of the evaluated lines (interactive mode): #1, #2, ...
 
     use constant {

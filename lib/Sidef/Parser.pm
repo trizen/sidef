@@ -2516,30 +2516,44 @@ sub _parse_magic_constant {
 
     my $name = $opt{match};
 
-    if ($name eq '__MAIN__') {
-        if (-e $self->{script_name}) {
-            state $x = require Cwd;
-            return Sidef::Types::String::String->new(Cwd::abs_path($self->{script_name}));
-        }
-        return Sidef::Types::String::String->new($self->{script_name});
-    }
+    if ($name eq '__MAIN__' or $name eq '__FILE__') {
+        my $key  = ($name eq '__MAIN__' ? 'script_name' : 'file_name');
+        my $path = $self->{$key};
 
-    if ($name eq '__FILE__') {
-        if (-e $self->{file_name}) {
-            state $x = require Cwd;
-            return Sidef::Types::String::String->new(Cwd::abs_path($self->{file_name}));
-        }
-        return Sidef::Types::String::String->new($self->{file_name});
+        my $value = $self->_frozen(
+            "$name\0$path",
+            sub {
+                -e $path or return $path;
+                state $x = require Cwd;
+                Cwd::abs_path($path);
+            }
+        );
+
+        return Sidef::Types::String::String->new($value);
     }
 
     if ($name eq '__DATE__') {
-        my (undef, undef, undef, $day, $mon, $year) = localtime;
-        return Sidef::Types::String::String->new(join('-', $year + 1900, map { sprintf "%02d", $_ } $mon + 1, $day));
+        my $value = $self->_frozen(
+            $name,
+            sub {
+                my (undef, undef, undef, $day, $mon, $year) = localtime;
+                join('-', $year + 1900, map { sprintf "%02d", $_ } $mon + 1, $day);
+            }
+        );
+
+        return Sidef::Types::String::String->new($value);
     }
 
     if ($name eq '__TIME__') {
-        my ($sec, $min, $hour) = localtime;
-        return Sidef::Types::String::String->new(join(':', map { sprintf "%02d", $_ } $hour, $min, $sec));
+        my $value = $self->_frozen(
+            $name,
+            sub {
+                my ($sec, $min, $hour) = localtime;
+                join(':', map { sprintf "%02d", $_ } $hour, $min, $sec);
+            }
+        );
+
+        return Sidef::Types::String::String->new($value);
     }
 
     if ($name eq '__LINE__') {
@@ -2749,7 +2763,22 @@ my %EVAL_SHARED_KEYS = map { $_ => 1 } qw(
   delim_pairs         special_words       static_obj_re       prefix_obj_re
   quote_operators_re  match_flags_re      var_name_re         method_name_re
   var_init_sep_re     operators_re        _delim_re           static_objects
+  frozen
 );
+
+# Used by the programs that are compiled with `-c` and need the parser at run-time: everything that
+# depends on the compilation environment (the included files, the compilation date, etc.) is stored in
+# `$self->{frozen}` at compile-time and it is reused when the program is parsed again, at run-time.
+sub _frozen {
+    my ($self, $key, $compute) = @_;
+
+    my $frozen = $self->{frozen};
+
+    # The code that is given to `eval` is not a part of the compiled program
+    return $compute->() if (!$frozen or $self->{eval_mode});
+
+    return ($frozen->{$key} //= $compute->());
+}
 
 sub _eval_state {
     my ($self) = @_;
@@ -4030,21 +4059,21 @@ sub _find_module_file {
 
     $Sidef::INCLUDED{$var_name} = $mod_path;
 
-    my ($full_path, $found_module);
-    foreach my $inc_dir (@{$self->{inc}}) {
-        if (    -e ($full_path = File::Spec->catfile($inc_dir, $mod_path))
-            and -f _
-            and -r _ ) {
-            $found_module = 1;
-            last;
-        }
-    }
+    my $full_path = $self->_frozen(
+        "module\0$var_name",
+        sub {
+            foreach my $inc_dir (@{$self->{inc}}) {
+                my $path = File::Spec->catfile($inc_dir, $mod_path);
+                return $path if (-e $path and -f _ and -r _);
+            }
 
-    $found_module // $self->fatal_error(
-                                        code  => $_,
-                                        pos   => $include_pos,
-                                        error => "can't find the module '${mod_path}' anywhere in ['" . join("', '", @{$self->{inc}}) . "']",
-                                       );
+            $self->fatal_error(
+                               code  => $_,
+                               pos   => $include_pos,
+                               error => "can't find the module '${mod_path}' anywhere in ['" . join("', '", @{$self->{inc}}) . "']",
+                              );
+        }
+    );
 
     return [$full_path, $var_name];
 }
@@ -4057,7 +4086,7 @@ sub _resolve_include_files {
 
     my $orig_dir  = Cwd::getcwd();
     my $orig_file = Cwd::abs_path($self->{file_name});
-    my $file_dir  = File::Basename::dirname($orig_file);
+    my $file_dir  = defined($orig_file) ? File::Basename::dirname($orig_file) : $orig_dir;
 
     # The working directory is restored when the guard is destroyed (even when an error is thrown)
     my $restore_dir;
@@ -4097,28 +4126,37 @@ sub _resolve_include_files {
                                  error => 'include-error: invalid value of type "' . ref($filename) . '" (expected a string)',
                                 );
 
-        my @files;
-        foreach my $file (glob($filename)) {
+        my $paths = $self->_frozen(
+            "include\0$self->{file_name}\0$filename",
+            sub {
+                my @files;
+                foreach my $file (glob($filename)) {
 
-            my $resolved = 0;
-            foreach my $base ('', @{$self->{inc}}) {
-                my $abs_path = File::Spec->rel2abs($file, $base) // next;
+                    my $resolved = 0;
+                    foreach my $base ('', @{$self->{inc}}) {
+                        my $abs_path = File::Spec->rel2abs($file, $base) // next;
 
-                if (-f $abs_path) {
-                    push @files, $abs_path;
-                    $resolved = 1;
-                    last;
+                        if (-f $abs_path) {
+                            push @files, $abs_path;
+                            $resolved = 1;
+                            last;
+                        }
+                    }
+
+                    if (!$resolved) {
+                        $self->fatal_error(
+                                           code  => ${$opt{code}},
+                                           pos   => $include_pos,
+                                           error => "include-error: could not resolve path to file `$file`",
+                                          );
+                    }
                 }
-            }
 
-            if (!$resolved) {
-                $self->fatal_error(
-                                   code  => ${$opt{code}},
-                                   pos   => $include_pos,
-                                   error => "include-error: could not resolve path to file `$file`",
-                                  );
+                return \@files;
             }
-        }
+        );
+
+        my @files = @{$paths};
 
         foreach my $file (@files) {
             if (exists $Sidef::INCLUDED{$file}) {
@@ -4148,15 +4186,20 @@ sub _load_included_files {
 
         my ($full_path, $name) = @{$pair};
 
-        open(my $fh, '<:utf8', $full_path)
-          || $self->fatal_error(
-                                code  => ${$opt{code}},
-                                pos   => $include_pos,
-                                error => "can't open file `$full_path`: $!"
-                               );
+        my $content = $self->_frozen(
+            "source\0$full_path",
+            sub {
+                open(my $fh, '<:utf8', $full_path)
+                  || $self->fatal_error(
+                                        code  => ${$opt{code}},
+                                        pos   => $include_pos,
+                                        error => "can't open file `$full_path`: $!"
+                                       );
 
-        my $content = do { local $/; <$fh> };
-        close $fh;
+                local $/;
+                return scalar <$fh>;
+            }
+        );
 
         utf8::downgrade($content, 1);    # faster to parse, when there are no wide characters
 

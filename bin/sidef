@@ -212,8 +212,9 @@ else {
 
     $code // exit 2;
 
-    my $sidef = Sidef->new(opt  => \%args,
-                           name => $script_name);
+    my $sidef = Sidef->new(opt        => \%args,
+                           name       => $script_name,
+                           parser_opt => {(defined($args{c}) ? (frozen => {}) : ())});
 
     # Dump the AST
     if (defined $args{D}) {
@@ -245,7 +246,10 @@ else {
 
     # Compile the code to a Perl program
     elsif (defined $args{c}) {
-        compile_to_perl(code => $sidef->compile_code($code, 'Perl'));
+        my $perl_code = $sidef->compile_code($code, 'Perl');
+
+        compile_to_perl(code    => $perl_code,
+                        program => ($Sidef::NEEDS_PARSER ? runtime_compiled_program($sidef, $code) : $perl_code));
     }
 
     # Check the syntax
@@ -1482,6 +1486,43 @@ sub dump_ast {
     }
 }
 
+# The main part of a compiled program that needs the parser at run-time (`eval`): the state of the parser
+# can't be serialized, so the program includes the source code, which is compiled when it is executed.
+sub runtime_compiled_program {
+    my ($sidef, $code) = @_;
+
+    require Data::Dumper;
+
+    my $dump = sub {
+        Data::Dumper->new([$_[0]])->Terse(1)->Useqq(1)->Sortkeys(1)->Indent(1)->Dump =~ s/\s+\z//r;
+    };
+
+    my $terminator = 'SIDEF_SOURCE_CODE';
+    $terminator .= '_' while $code =~ /^\Q$terminator\E$/m;
+
+    my $name   = $dump->($sidef->{name});
+    my $frozen = $dump->($sidef->{parser}{frozen});
+    my $level  = defined($args{O}) ? (', O => ' . $dump->($args{O})) : '';
+
+    return <<"PROGRAM";
+# This program uses the Sidef parser at run-time (see `eval`),
+# therefore it is compiled from its source code when it is executed.
+
+chomp(my \$code = <<'$terminator');
+$code
+$terminator
+
+my \$sidef = Sidef->new(
+    name       => $name,
+    opt        => {c => 1$level},
+    parser_opt => {frozen => $frozen},
+);
+
+\$sidef->execute_code(\$code);
+die \$@ if \$@;
+PROGRAM
+}
+
 sub compile_to_perl {
     my (%opt) = @_;
 
@@ -1593,7 +1634,7 @@ FOOT
 
     my $out_fh = output('');
     print {$out_fh} $package_content;
-    print {$out_fh} $opt{code};
+    print {$out_fh} $opt{program};
 }
 
 __END__
@@ -1625,6 +1666,7 @@ sidef - The Sidef Programming Language interpreter
     sidef -C script.sf
 
     # Compile to stand-alone Perl program
+    # (programs that use `eval` include their source code, which is compiled at run-time)
     sidef -c -o output.pl script.sf
 
     # Set floating-point precision to 100 digits
