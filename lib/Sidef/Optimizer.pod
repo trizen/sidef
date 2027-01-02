@@ -2,472 +2,476 @@
 
 =head1 NAME
 
-Sidef::Optimizer - AST optimization and constant folding for Sidef programs
+Sidef::Optimizer - Compile-time AST optimization and constant folding for Sidef
 
 =head1 SYNOPSIS
 
     use Sidef::Optimizer;
 
-    my $optimizer = Sidef::Optimizer->new(%options);
-    my %optimized_ast = $optimizer->optimize($ast_struct);
+    my $optimizer      = Sidef::Optimizer->new;
+    my %optimized_ast  = $optimizer->optimize($ast_struct);
     my $optimized_expr = $optimizer->optimize_expr($expression);
 
 =head1 DESCRIPTION
 
-The C<Sidef::Optimizer> module provides Abstract Syntax Tree (AST) optimization capabilities for the Sidef programming language. It performs constant folding, expression simplification, and other compile-time optimizations to improve runtime performance.
+C<Sidef::Optimizer> traverses Sidef Abstract Syntax Tree (AST) structures and
+performs compile-time optimizations, including constant folding against an
+allowlist of type and data-type methods, unary operator simplification, and
+folding of constant dynamic method names.
 
-The optimizer works by traversing the AST and applying transformation rules based on the types of objects and operations involved. When expressions can be evaluated at compile-time (such as C<2 + 3> or C<"hello".uc>), the optimizer replaces them with their computed results.
+Folding guards against runtime floating-point precision changes (C<Num!PREC>)
+so that results depending on C<Math::MPFR>, C<Math::MPC>, or the string
+formatting of non-integer C<Math::GMPq> values are left for runtime evaluation.
 
 =head1 METHODS
 
 =head2 new
 
-    my $optimizer = Sidef::Optimizer->new(%options);
+    my $optimizer = Sidef::Optimizer->new(%opts);
 
-Creates a new optimizer instance. The C<%options> hash can contain various configuration parameters for the optimization process.
-
-Returns a blessed C<Sidef::Optimizer> object.
+Returns a blessed C<Sidef::Optimizer> object. Any entries in C<%opts> are
+stored on the instance, though no configuration options are currently read by
+the module. The internal revisit tracker C<_addr> is always initialized to an
+empty hash reference.
 
 =head2 optimize
 
     my %optimized = $optimizer->optimize($struct);
-    my $optimized_ref = $optimizer->optimize($struct);  # scalar context
+    my $optimized = $optimizer->optimize($struct);  # scalar context
 
-Optimizes an entire AST structure. The input C<$struct> is a hash reference where keys are class names and values are arrays of expressions.
+Optimizes every non-empty expression list in C<$struct>, a hash reference
+mapping class/namespace names to array references of AST expressions. Each
+expression is transformed via C<optimize_expr> in scalar context. Keys with
+empty array references are omitted from the output.
 
-In list context, returns a hash of optimized expressions grouped by class. In scalar context, returns either a hash reference (if multiple expressions) or the last optimized expression (if only one).
-
-B<Parameters:>
-
-=over 4
-
-=item * C<$struct> - Hash reference containing the AST structure to optimize
-
-=back
-
-B<Returns:> Optimized AST structure (hash in list context, varies in scalar context)
+In list context, returns the resulting hash. In scalar context, inspects the
+last key returned by C<keys %{$struct}>: if that key holds more than one
+expression, returns a reference to the optimized hash; if it holds exactly one,
+returns that expression; otherwise (empty input or empty last key) returns
+C<undef>.
 
 =head2 optimize_expr
 
-    my $optimized = $optimizer->optimize_expr($expression);
+    my $optimized = $optimizer->optimize_expr($expr);
 
-Optimizes a single expression node from the AST. This is the core optimization method that handles different node types and applies appropriate transformations.
-
-The method recognizes and optimizes various node types including:
-
-=over 4
-
-=item * Primitive objects (strings, numbers, booleans, etc.)
-
-=item * Variables (local, static, const, define)
-
-=item * Control structures (if/else, loops, try/catch)
-
-=item * Method calls with constant arguments
-
-=item * Block structures
-
-=item * Array and hash indexing operations
-
-=back
-
-B<Parameters:>
+Optimizes a single AST expression. Non-hash values (already-evaluated objects)
+are returned unchanged. For expression hash references:
 
 =over 4
 
-=item * C<$expr> - Expression hash reference or object to optimize
+=item 1.
+
+Optimizes C<< $expr->{self} >> recursively via C<optimize> (if it is a hash
+reference) or via the matching entry in C<%NODE_HANDLERS>.
+
+=item 2.
+
+Returns early if neither C<ind> nor C<call> is present.
+
+=item 3.
+
+Optimizes any C<array> or C<hash> index lists under C<< $expr->{ind} >>.
+
+=item 4.
+
+Walks C<< $expr->{call} >> left to right, resolving dynamic method names,
+simplifying unary operator nodes, optimizing C<arg> and C<block> lists, and
+folding eligible method calls while propagating the folded result into
+subsequent chained calls.
+
+=item 5.
+
+Returns the minimal representation: the raw folded object, C<< {self => ...} >>
+if C<self> is a hash reference, or a hash reference containing C<self> plus any
+remaining C<ind> and C<call> entries.
 
 =back
 
-B<Returns:> Optimized expression (object or hash reference)
-
-=head1 OPTIMIZATION FEATURES
+=head1 OPTIMIZATIONS
 
 =head2 Constant Folding
 
-The optimizer can evaluate constant expressions at compile-time:
+A call is folded when the current receiver has a defined C<ref()>, the method
+name is a plain defined string with no attached block, the method resolves to a
+registered rule (directly or via C<UNIVERSAL::can> for inherited methods and
+aliases), and its arguments match a registered arity and type signature:
 
     # Before optimization
-    var x = 2 + (3 * 4);
+    var x = (2 + (3 * 4));
+    var s = "hello".uc;
+    var f = 5.factorial;
 
     # After optimization (conceptually)
     var x = 14;
+    var s = "HELLO";
+    var f = 120;
 
-Supported for operations on:
+For C<Sidef::DataTypes::*> receivers, the method is invoked on the mapped
+C<Sidef::Types::*> package name from C<%dt_table>; otherwise it is invoked on
+the receiver object itself. Argument extraction accepts zero arguments, a
+single non-hash argument, or a single-key hash reference whose value is an
+array reference of positional arguments. Once a call in a chain cannot be
+folded, the tracked receiver type is cleared and later calls in that chain are
+not folded.
+
+=head2 Precision Sensitivity Guard
+
+Because C<Num!PREC> may change at runtime, C<_depends_on_precision> and
+C<_any_depends_on_precision> skip any fold whose inputs or return value contain
+C<Math::MPFR> or C<Math::MPC> objects (directly, inside a
+C<Sidef::Types::Number::Number>, or nested inside arrays or hashes). A fold
+that returns a C<Sidef::Types::String::String> is also rejected if any input
+contains a non-integer C<Math::GMPq> rational, because stringifying such a
+value depends on precision. C<Math::GMPz>, strings, booleans, and regexes are
+treated as precision-independent.
+
+=head2 Dynamic Method Name Simplification
+
+When a method name expression optimizes to a C<Sidef::Types::String::String>,
+it is replaced with the underlying plain Perl string (turning
+C<obj.("method")> into C<obj.method>). If the receiver is also constant, the
+simplified call becomes eligible for constant folding.
+
+=head2 Unary Operator Simplification
+
+For single-argument, block-free calls on C<Sidef::Operator::Unary>, the
+following operators are simplified:
 
 =over 4
 
-=item * Numbers (arithmetic, bitwise, comparison)
+=item * C<+> - stripped when its optimized operand is a non-hash value or a
+single-key hash reference wrapping a one-element non-hash array reference
 
-=item * Strings (concatenation, case conversion, methods)
+=item * C<-> - rewritten and recursively optimized as C<.neg>
 
-=item * Booleans (logical operations)
+=item * C<√> - rewritten and recursively optimized as C<.sqrt>
 
-=item * Arrays (many methods when arguments are constant)
+=item * C<~> - rewritten and recursively optimized as C<.not>
 
-=item * Complex number types (Gaussian integers, fractions, quaternions, etc.)
+=item * C<^> - rewritten and recursively optimized as C<.range>
 
 =back
 
-=head2 Method Call Optimization
+=head1 SUPPORTED TYPES AND RULES
 
-When method receivers and arguments are all compile-time constants, the method is invoked during optimization:
+Rules are defined per receiver type and exact C<ref()> argument type
+signatures. In the lists below, C<ALL_NUM> stands for C<Number>, C<Mod>,
+C<Gauss>, C<Quadratic>, C<Quaternion>, or C<Fraction>, and C<OTHER_NUM> stands
+for C<ALL_NUM> excluding C<Number>.
 
-    # "HELLO" computed at compile-time
-    var greeting = "hello".uc;
-
-    # 120 computed at compile-time
-    var factorial = 5.factorial;
-
-=head2 Unary Operator Optimization
-
-Special handling for unary operators like negation, sqrt, and logical not:
-
-    # -42 computed at compile-time
-    var x = -42;
-
-    # 3 computed at compile-time
-    var y = √9;
-
-=head1 SUPPORTED TYPES AND OPERATIONS
-
-The optimizer maintains extensive rule tables for various Sidef types:
-
-=head2 String Operations
-
-Optimizable string methods include:
+=head2 Instance Types
 
 =over 4
 
-=item * Case conversion: C<lc>, C<uc>, C<fc>, C<tc>, C<wc>, C<tclc>, C<lcfirst>
+=item B<String> (C<Sidef::Types::String::String>)
 
-=item * Trimming: C<trim>, C<trim_beg>, C<trim_end>, C<chop>, C<chomp>
+I<0 args:> C<lc>, C<uc>, C<fc>, C<tc>, C<wc>, C<tclc>, C<lcfirst>, C<pop>,
+C<chop>, C<chomp>, C<chars_len>, C<bytes_len>, C<graphs_len>, C<pipe>,
+C<chars>, C<bytes>, C<lines>, C<words>, C<backtick>, C<graphemes>, C<ord>,
+C<oct>, C<hex>, C<bin>, C<num>, C<not>, C<first>, C<last>, C<repeat>,
+C<reverse>, C<clear>, C<sort>, C<split>, C<range>, C<is_empty>,
+C<is_palindrome>, C<trim>, C<trim_beg>, C<trim_end>, C<encode_utf8>,
+C<decode_utf8>, C<sprintf>, C<sprintlnf>, C<dump>, C<to_s>, C<apply_escapes>,
+C<unescape>, C<quotemeta>, C<looks_like_number>.
 
-=item * Inspection: C<chars_len>, C<bytes_len>, C<graphs_len>, C<is_empty>
+I<(String):> C<to>, C<downto>, C<pack>, C<concat>, C<prepend>, C<gt>, C<lt>,
+C<le>, C<ge>, C<cmp>, C<xor>, C<and>, C<or>, C<eq>, C<ne>, C<index>, C<crypt>,
+C<levenshtein>, C<jaro>, C<contains>, C<overlaps>, C<begins_with>,
+C<ends_with>, C<count>, C<range>, C<sprintf>, C<sprintlnf>, C<encode>,
+C<decode>.
 
-=item * Transformation: C<reverse>, C<sort>, C<repeat>, C<split>
+I<(Number):> C<eq>, C<ne>, C<mul>, C<div>, C<repeat>, C<char>, C<slice>,
+C<sprintf>, C<sprintlnf>, C<shift_left>, C<shift_right>.
 
-=item * Comparison: C<eq>, C<ne>, C<lt>, C<gt>, C<le>, C<ge>, C<cmp>
+I<(String | Number | Regex):> C<split>.
 
-=item * Operations: C<concat>, C<prepend>, C<index>, C<slice>, C<range>
+I<(String, String):> C<tr>. I<(String, String, String):> C<tr>.
+I<(Number, Number):> C<slice>. I<(String, Number):> C<index>, C<contains>,
+C<sprintf>, C<sprintlnf>. I<(String, Bool):> C<range>.
 
-=item * Encoding: C<encode_utf8>, C<decode_utf8>, C<encode>, C<decode>
+=item B<Number> (C<Sidef::Types::Number::Number>)
 
-=item * And many more...
+I<0 args:> C<inc>, C<dec>, C<not>, C<range>, C<factorial>, C<subfactorial>,
+C<superfactorial>, C<hyperfactorial>, C<lnsuperfactorial>, C<lnhyperfactorial>,
+C<sqrt>, C<isqrt>, C<icbrt>, C<abs>, C<int>, C<rat>, C<float>, C<complex>,
+C<norm>, C<conj>, C<sqr>, C<cube>, C<zeta>, C<eta>, C<beta>, C<gamma>, C<Ai>,
+C<Li>, C<Li2>, C<Ei>, C<sigma>, C<sigma0>, C<usigma>, C<usigma0>,
+C<prime_sigma>, C<prime_usigma>, C<divisors>, C<udivisors>, C<factor>,
+C<factor_exp>, C<exp>, C<exp2>, C<exp10>, C<ln>, C<log>, C<log2>, C<log10>,
+C<sin>, C<asin>, C<sinh>, C<asinh>, C<cos>, C<acos>, C<cosh>, C<acosh>,
+C<tan>, C<atan>, C<tanh>, C<atanh>, C<cot>, C<acot>, C<coth>, C<acoth>,
+C<sec>, C<sech>, C<asec>, C<asech>, C<csc>, C<csch>, C<acsc>, C<acsch>, C<inf>,
+C<neg>, C<sign>, C<nan>, C<chr>, C<i>, C<pi>, C<tau>, C<e>, C<ln2>, C<phi>,
+C<EulerGamma>, C<CatalanG>, C<is_zero>, C<is_one>, C<is_nan>, C<is_pos>,
+C<is_neg>, C<is_even>, C<is_odd>, C<is_inf>, C<is_ninf>, C<is_int>,
+C<is_prime>, C<is_square>, C<is_power>, C<sgn>, C<ceil>, C<floor>, C<length>,
+C<ilog>, C<ilog2>, C<ilog10>, C<numerator>, C<denominator>, C<digits>,
+C<as_bin>, C<as_oct>, C<as_hex>, C<as_rat>, C<as_frac>, C<dump>, C<eval>,
+C<commify>.
+
+I<(OTHER_NUM):> C<+>, C<->, C<*>, C</>.
+
+I<(Number):> C<+>, C<->, C</>, C<*>, C<%>, C<%%>, C<**>, C<lt>, C<gt>, C<le>,
+C<ge>, C<cmp>, C<eq>, C<ne>, C<and>, C<or>, C<xor>, C<sigma>, C<usigma>,
+C<prime_sigma>, C<prime_usigma>, C<is_power>, C<complex>, C<root>, C<iroot>,
+C<log>, C<next_pow>, C<prev_pow>, C<max>, C<min>, C<roundf>, C<binomial>,
+C<subfactorial>, C<invmod>, C<isub>, C<iadd>, C<imul>, C<idiv>, C<ipow>,
+C<imod>, C<range>, C<to>, C<xto>, C<downto>, C<xdownto>, C<shift_right>,
+C<shift_left>.
+
+I<(Number, Number):> C<powmod>, C<range>.
+
+=item B<Mod> (C<Sidef::Types::Number::Mod>)
+
+I<0 args:> C<abs>, C<dump>, C<fib>, C<lucas>, C<inv>, C<is_inf>, C<is_mone>,
+C<is_nan>, C<is_neg>, C<is_ninf>, C<is_one>, C<is_pos>, C<is_real>, C<is_zero>,
+C<lift>, C<neg>, C<norm>, C<pretty>, C<re>, C<sqr>, C<sqrt>, C<to_s>,
+C<znorder>, C<not>, C<chinese>, C<factorial>, C<inc>, C<dec>, C<eval>.
+
+I<(Mod | Number):> C<+>, C<->, C</>, C<*>, C<%>, C<lt>, C<gt>, C<le>, C<ge>,
+C<cmp>, C<eq>, C<ne>, C<and>, C<or>, C<xor>, C<<< << >>>, C<<< >> >>>, C<**>,
+C<eval>, C<ChebyshevT>, C<ChebyshevU>, C<cyclotomic>.
+
+I<(Mod):> C<chinese>. I<(Number, Number):> C<LucasU>, C<LucasV>.
+
+=item B<Fraction> (C<Sidef::Types::Number::Fraction>)
+
+I<0 args:> C<nu>, C<de>, C<abs>, C<ceil>, C<floor>, C<trunc>, C<dump>,
+C<float>, C<inv>, C<inc>, C<dec>, C<is_mone>, C<is_nan>, C<is_one>, C<is_real>,
+C<is_zero>, C<lift>, C<neg>, C<parts>, C<pretty>, C<round>, C<eval>, C<sgn>,
+C<sqr>, C<to_s>, C<to_n>, C<not>.
+
+I<(Fraction | Number):> C<+>, C<->, C</>, C<*>, C<%>, C<**>, C<<< << >>>,
+C<<< >> >>>, C<lt>, C<gt>, C<le>, C<ge>, C<cmp>, C<eq>, C<ne>, C<and>, C<or>,
+C<xor>, C<eval>, C<invmod>, C<round>.
+
+I<(Number, Number):> C<powmod>.
+
+=item B<Gauss> (C<Sidef::Types::Number::Gauss>)
+
+I<0 args:> C<a>, C<b>, C<abs>, C<ceil>, C<conj>, C<dump>, C<float>, C<floor>,
+C<i>, C<iabs>, C<inv>, C<inc>, C<dec>, C<is_imag>, C<is_mone>, C<is_one>,
+C<is_prime>, C<is_real>, C<is_zero>, C<lift>, C<neg>, C<norm>, C<parts>,
+C<pretty>, C<round>, C<sgn>, C<sqr>, C<to_c>, C<to_s>, C<not>, C<eval>.
+
+I<(Gauss | Number):> C<+>, C<->, C</>, C<*>, C<%>, C<**>, C<<< << >>>,
+C<<< >> >>>, C<lt>, C<gt>, C<le>, C<ge>, C<cmp>, C<eq>, C<ne>, C<and>, C<or>,
+C<xor>, C<gcd>, C<gcd_norm>, C<eval>, C<invmod>, C<is_coprime>, C<round>.
+
+I<(Number, Gauss | Number):> C<powmod>.
+
+=item B<Quadratic> (C<Sidef::Types::Number::Quadratic>)
+
+I<0 args:> C<a>, C<b>, C<abs>, C<ceil>, C<conj>, C<dump>, C<float>, C<floor>,
+C<inv>, C<inc>, C<dec>, C<not>, C<is_mone>, C<is_one>, C<is_zero>, C<eval>,
+C<lift>, C<neg>, C<norm>, C<parts>, C<trace>, C<pretty>, C<round>, C<sgn>,
+C<sqr>, C<to_c>, C<to_s>.
+
+I<(Quadratic | Number):> C<+>, C<->, C</>, C<*>, C<%>, C<**>, C<<< << >>>,
+C<<< >> >>>, C<lt>, C<gt>, C<le>, C<ge>, C<cmp>, C<eq>, C<ne>, C<and>, C<or>,
+C<xor>, C<eval>, C<invmod>, C<is_coprime>, C<round>, C<divmod>.
+
+I<(Number, Number):> C<powmod>.
+
+=item B<Quaternion> (C<Sidef::Types::Number::Quaternion>)
+
+I<0 args:> C<a>, C<b>, C<c>, C<d>, C<abs>, C<ceil>, C<conj>, C<dump>,
+C<float>, C<floor>, C<inv>, C<inc>, C<dec>, C<not>, C<is_mone>, C<is_one>,
+C<is_zero>, C<lift>, C<neg>, C<norm>, C<parts>, C<pretty>, C<round>, C<sgn>,
+C<sqr>, C<to_c>, C<to_s>, C<to_gauss>, C<eval>.
+
+I<(Quaternion | Number):> C<+>, C<->, C</>, C<*>, C<%>, C<**>, C<<< << >>>,
+C<<< >> >>>, C<lt>, C<gt>, C<le>, C<ge>, C<cmp>, C<eq>, C<ne>, C<and>, C<or>,
+C<xor>, C<eval>, C<invmod>, C<is_coprime>, C<round>.
+
+I<(Number, Number):> C<powmod>.
+
+=item B<Bool> (C<Sidef::Types::Bool::Bool>)
+
+I<0 args:> C<not>, C<is_true>, C<true>, C<false>, C<to_bool>, C<dump>.
+
+=item B<Array> (C<Sidef::Types::Array::Array>)
+
+I<0 args:> C<first>, C<last>, C<freq>, C<len>, C<end>, C<is_empty>, C<min>,
+C<max>, C<sum>, C<prod>, C<zip>, C<cartesian>, C<permutations>,
+C<derangements>, C<circular_permutations>, C<sort>, C<reverse>, C<unique>,
+C<last_unique>, C<flatten>, C<to_s>, C<dump>.
+
+I<(Number):> C<count>, C<index>, C<rindex>, C<exists>, C<defined>, C<contains>,
+C<subsets>, C<partitions>, C<variations>, C<variations_with_repetition>,
+C<combinations>, C<combinations_with_repetition>, C<nth_permutation>, C<div>,
+C<mul>, C<rotate>, C<first>, C<last>, C<item>, C<slice>, C<sum>, C<prod>,
+C<take_right>, C<take_left>.
+
+I<(Array):> C<and>, C<or>, C<xor>, C<concat>, C<eq>, C<ne>, C<contains_type>,
+C<contains_any>, C<contains_all>.
+
+I<(String):> C<pack>, C<join>, C<index>, C<rindex>, C<count>, C<contains>,
+C<contains_type>, C<reduce>, C<reduce_operator>.
+
+I<(unblessed Perl string):> C<reduce_operator>.
+
+=item B<RangeNumber> (C<Sidef::Types::Range::RangeNumber>)
+
+I<0 args:> C<first>, C<last>, C<reverse>, C<min>, C<max>, C<step>, C<flip>,
+C<sum>, C<length>, C<neg>. I<(Number):> C<from>, C<to>, C<by>, C<sum>, C<add>,
+C<sub>, C<mul>, C<div>.
+
+=item B<RangeString> (C<Sidef::Types::Range::RangeString>)
+
+I<0 args:> C<first>, C<last>, C<reverse>, C<min>, C<max>, C<step>, C<flip>,
+C<length>, C<neg>. I<(Number):> C<by>, C<add>, C<sub>, C<mul>, C<div>.
 
 =back
 
-=head2 Number Operations
+Note: C<Sidef::Types::Regex::Regex> has no receiver rules; it is only listed
+as an argument type for C<String.split>.
 
-Optimizable numeric methods include:
+=head2 Data Type Constructors and Constants
 
 =over 4
 
-=item * Arithmetic: C<+>, C<->, C<*>, C</>, C<%>, C<**>
+=item * C<Number>: 0-arg constants C<pi>, C<tau>, C<ln2>, C<EulerGamma>,
+C<CatalanG>, C<e>, C<i>, C<phi>, C<nan>, C<inf>, C<ninf>; C<new>/C<call> with
+C<(String | Number)>, C<(Number, Number)>, or C<(String, Number)>.
 
-=item * Bitwise: C<&>, C<|>, C<^>, C<<< << >>>, C<<< >> >>>
+=item * C<Complex>: 0-arg C<i>, C<e>, C<pi>, C<phi>, C<new>, C<call>;
+C<new>/C<call> with C<(String | Number)> or
+C<(String | Number, String | Number)>.
 
-=item * Comparison: C<==>, C<!=>, C<< < >>, C<< > >>, C<< <= >>, C<< >= >>, C<< <=> >>
+=item * C<String>: C<new>/C<call> with C<(String | Number)>.
 
-=item * Mathematical: C<sqrt>, C<abs>, C<sin>, C<cos>, C<tan>, C<log>, C<exp>
+=item * C<Regex>: C<new>/C<call> with C<(String)> or C<(String, String)>.
 
-=item * Number theory: C<factorial>, C<is_prime>, C<divisors>, C<sigma>
+=item * C<Glob::File>, C<Glob::Pipe>, C<Glob::Backtick>, C<Glob::Dir>,
+C<Perl::Perl>: C<new>/C<call> with C<(String)>.
 
-=item * Conversion: C<int>, C<float>, C<rat>, C<complex>
+=item * C<Gauss>: C<new>/C<call> with C<(ALL_NUM)> or C<(ALL_NUM, ALL_NUM)>.
 
-=item * And extensive other mathematical operations...
+=item * C<Mod>: C<new>/C<call> with C<(ALL_NUM, ALL_NUM)>.
+
+=item * C<Fraction>: C<new>/C<call> with C<(Number)> or
+C<(ALL_NUM, ALL_NUM)>.
+
+=item * C<Quadratic>: C<new>/C<call> with C<(ALL_NUM, ALL_NUM, Number)> or
+C<(ALL_NUM, ALL_NUM, Number, Number)>.
+
+=item * C<Quaternion>: C<new>/C<call> with
+C<(ALL_NUM, ALL_NUM, ALL_NUM, ALL_NUM)>.
+
+=item * C<RangeNumber>: C<new>/C<call> with C<(Number, Number)> or
+C<(Number, Number, Number)>.
+
+=item * C<RangeString>: C<call> with C<(String, String)> or
+C<(String, String, Number)>; C<new> with C<(Number, Number)> or
+C<(Number, Number, Number)>.
 
 =back
 
-=head2 Array Operations
+=head2 Data Type Mapping
 
-Optimizable array methods include:
+C<%dt_table> maps 24 C<Sidef::DataTypes::*> packages to their corresponding
+C<Sidef::Types::*> implementations: C<Bool::Bool>, C<Array::Array>,
+C<Array::Pair>, C<Array::Matrix>, C<Hash::Hash>, C<Set::Set>, C<Set::Bag>,
+C<Regex::Regex>, C<String::String>, C<Number::Number>, C<Number::Complex>,
+C<Number::Fraction>, C<Number::Gauss>, C<Number::Mod>, C<Number::Quadratic>,
+C<Number::Quaternion>, C<Range::RangeNumber>, C<Range::RangeString>,
+C<Glob::Backtick>, C<Glob::Socket>, C<Glob::Pipe>, C<Glob::Dir>,
+C<Glob::File>, and C<Perl::Perl>.
+
+Of those, C<Array::Pair>, C<Array::Matrix>, C<Hash::Hash>, C<Set::Set>,
+C<Set::Bag>, and C<Glob::Socket> currently have no folding rules registered.
+
+=head1 TRAVERSED AST NODES
+
+C<%NODE_HANDLERS> defines recursive optimization handlers for 29 node classes.
+Nodes marked I<(once)> are deduplicated per optimizer instance via
+C<< $self->{_addr}{refaddr($obj)} >>:
 
 =over 4
 
-=item * Access: C<first>, C<last>, C<item>, C<slice>
+=item B<Variables>
 
-=item * Modification: C<sort>, C<reverse>, C<unique>, C<flatten>
+C<Sidef::Variable::Variable> I<(once; only when> C<< type >> I<is> C<func>
+I<or> C<method>I<)>, C<Static> I<(once)>, C<Const> I<(once)>, C<Define>
+I<(once)>, C<Init> I<(once)>, C<ClassInit> I<(once)>, C<NamedParam>.
 
-=item * Inspection: C<len>, C<is_empty>, C<contains>, C<index>
+=item B<Blocks and Control Flow>
 
-=item * Reduction: C<sum>, C<prod>, C<min>, C<max>, C<reduce>
+C<Sidef::Types::Block::Do> I<(once)>, C<Loop> I<(once)>, C<Given> I<(once)>,
+C<Gather> I<(once)>, C<When> I<(once)>, C<Case> I<(once)>, C<Default>
+I<(once)>, C<Try> I<(once)>, C<BlockInit> I<(once)>, C<If>, C<With>, C<ForIn>,
+C<While>, C<ForEach>, C<CFor>, C<Take>.
 
-=item * Generation: C<permutations>, C<combinations>, C<subsets>
+=item B<Other Nodes>
 
-=item * And more...
+C<Sidef::Types::Array::HCArray> I<(once)>, C<Sidef::Types::Bool::Ternary>,
+C<Sidef::Meta::Assert>, C<Sidef::Meta::Module>, C<Sidef::Meta::Included>,
+C<Sidef::Meta::PrefixMethod>.
 
 =back
 
-=head2 Complex Number Types
+C<Sidef::Operator::Unary> is handled directly inside C<optimize_expr> rather
+than through C<%NODE_HANDLERS>.
 
-The optimizer supports operations on:
+=head1 INTERNALS
+
+=head2 Helper Functions
 
 =over 4
 
-=item * B<Gaussian integers> (complex numbers with integer components)
+=item * C<_type_set(@types)> - Builds a hash reference mapping each type name
+to C<1> for O(1) membership checks.
 
-=item * B<Fractions> (rational numbers)
+=item * C<_resolve_methods($package, $label, @names)> - Loads C<$package> on
+demand (if not yet in C<%INC>) and returns C<[$name, $coderef]> pairs resolved
+via C<UNIVERSAL::can>, dying on unknown method names.
 
-=item * B<Modular numbers> (integers modulo n)
+=item * C<_add_signature($by_arity, $arity, $sig)> - Registers a signature
+tuple under C<< $by_arity->[$arity] >>. One-argument type sets are merged into
+a single hash copy so matching needs one lookup; multi-argument signatures are
+deduplicated by reference identity.
 
-=item * B<Quadratic numbers> (a + b√d form)
+=item * C<_register($type, @groups)> - Populates C<%rule_by_code> and
+C<%rule_by_name> for a type or data type using C<%dt_table> to resolve the
+target implementation package.
 
-=item * B<Quaternions> (4D extension of complex numbers)
+=item * C<_lookup_rule($ref_obj, $method)> - Returns C<[$code, $by_arity]> from
+C<%rule_by_name>, falling back to C<UNIVERSAL::can> and C<%rule_by_code> and
+memoizing both hits and misses (C<undef>).
+
+=item * C<_match_rule($by_arity, $args)> - Checks whether C<@$args> matches a
+registered 0-arg flag or any signature tuple by exact C<ref()>.
+
+=item * C<_depends_on_precision($value, $rationals, $seen)> /
+C<_any_depends_on_precision($values, $rationals)> - Recursively checks values
+(with C<refaddr>-based cycle detection) for precision-sensitive numeric objects.
+
+=item * C<_opt_if_with($self, $obj, $key)> - Shared handler for C<If> and
+C<With> branch lists and optional C<else> blocks.
+
+=item * C<_optimize_args($self, $items)> - Optimizes argument and block lists
+(hash references via C<optimize>, other references via C<optimize_expr>, plain
+scalars unchanged).
 
 =back
 
-Each type has specific optimization rules for their operations.
-
-=head2 Range Objects
-
-Special handling for:
+=head2 Caching
 
 =over 4
 
-=item * B<RangeNumber> - numeric ranges with optional step
+=item * C<%loaded_modules> - Maps package names to module relative paths.
 
-=item * B<RangeString> - character/string ranges
+=item * C<%method_cache> - Caches resolved method coderefs per package.
 
-=back
+=item * C<%rule_by_code> - Maps receiver types and coderefs to arity rule
+arrays, allowing method aliases and inherited methods to share rules.
 
-Methods like C<first>, C<last>, C<length>, C<reverse> are optimizable.
+=item * C<%rule_by_name> - Memoizes per-type method-name lookups (including
+negative results).
 
-=head1 INTERNAL FUNCTIONS
-
-=head2 methods
-
-    my @method_refs = methods($package, @method_names);
-
-Helper function that loads a package and returns method references for the specified method names. Uses caching to avoid repeated lookups.
-
-B<Parameters:>
-
-=over 4
-
-=item * C<$package> - Fully qualified package name
-
-=item * C<@method_names> - List of method names to retrieve
-
-=back
-
-B<Returns:> List of code references
-
-=head2 dtypes
-
-    my @method_refs = dtypes($datatype, @method_names);
-
-Similar to C<methods>, but works with data type to type class mappings. Converts data type names to their corresponding type class and retrieves methods.
-
-B<Parameters:>
-
-=over 4
-
-=item * C<$datatype> - Data type identifier
-
-=item * C<@method_names> - List of method names to retrieve
-
-=back
-
-B<Returns:> List of code references
-
-=head2 table
-
-    my $table_ref = table(@type_constants);
-
-Creates an array reference from type constants, used in building optimization rule tables.
-
-B<Parameters:>
-
-=over 4
-
-=item * C<@type_constants> - List of type constant values
-
-=back
-
-B<Returns:> Array reference
-
-=head2 build_tree
-
-    my $tree = build_tree(@data);
-
-Constructs a hierarchical tree structure for optimization rules. The tree enables efficient lookup of optimization opportunities based on object type and method signature.
-
-B<Parameters:>
-
-=over 4
-
-=item * C<@data> - Array of rule specifications
-
-=back
-
-B<Returns:> Hash reference representing the rule tree
-
-=head1 OPTIMIZATION RULES
-
-The module maintains a comprehensive C<%rules> hash that maps type classes to their optimizable operations. Each rule specifies:
-
-=over 4
-
-=item * The method or operation name
-
-=item * Expected argument type signatures
-
-=item * Conditions for optimization
-
-=back
-
-The rule structure is built hierarchically using nested hashes for efficient lookup during optimization.
-
-=head1 TYPE CONSTANTS
-
-The module defines constants for all supported Sidef types:
-
-=over 4
-
-=item * B<STRING> - C<Sidef::Types::String::String>
-
-=item * B<NUMBER> - C<Sidef::Types::Number::Number>
-
-=item * B<BOOL> - C<Sidef::Types::Bool::Bool>
-
-=item * B<ARRAY> - C<Sidef::Types::Array::Array>
-
-=item * B<REGEX> - C<Sidef::Types::Regex::Regex>
-
-=item * B<MOD> - C<Sidef::Types::Number::Mod>
-
-=item * B<GAUSS> - C<Sidef::Types::Number::Gauss>
-
-=item * B<FRACTION> - C<Sidef::Types::Number::Fraction>
-
-=item * B<QUADRATIC> - C<Sidef::Types::Number::Quadratic>
-
-=item * B<QUATERNION> - C<Sidef::Types::Number::Quaternion>
-
-=item * B<RANGENUM> - C<Sidef::Types::Range::RangeNumber>
-
-=item * B<RANGESTR> - C<Sidef::Types::Range::RangeString>
-
-=item * And corresponding data type variants (C<*_DT>)
-
-=back
-
-=head1 CACHING
-
-The optimizer uses several caching mechanisms:
-
-=over 4
-
-=item * B<%cache> - Caches module paths and method lookups
-
-=item * B<%addr> - Tracks processed object addresses to prevent infinite loops
-
-=back
-
-These caches are crucial for performance when optimizing large ASTs.
-
-=head1 SPECIAL NODE TYPES
-
-The optimizer handles various special AST node types:
-
-=head2 Variables
-
-=over 4
-
-=item * C<Sidef::Variable::Variable> - Regular variables
-
-=item * C<Sidef::Variable::Static> - Static variables
-
-=item * C<Sidef::Variable::Const> - Constants
-
-=item * C<Sidef::Variable::Define> - Defined values
-
-=item * C<Sidef::Variable::Init> - Initialization expressions
-
-=item * C<Sidef::Variable::NamedParam> - Named parameters
-
-=back
-
-=head2 Control Structures
-
-=over 4
-
-=item * C<Sidef::Types::Block::If> - If/elsif/else conditionals
-
-=item * C<Sidef::Types::Block::With> - With/else blocks
-
-=item * C<Sidef::Types::Block::While> - While loops
-
-=item * C<Sidef::Types::Block::ForEach> - For-each loops
-
-=item * C<Sidef::Types::Block::ForIn> - For-in loops
-
-=item * C<Sidef::Types::Block::CFor> - C-style for loops
-
-=item * C<Sidef::Types::Block::Try> - Try/catch blocks
-
-=item * C<Sidef::Types::Block::Given> - Given/when constructs
-
-=item * C<Sidef::Types::Block::Loop> - Generic loops
-
-=back
-
-=head2 Other Special Nodes
-
-=over 4
-
-=item * C<Sidef::Types::Bool::Ternary> - Ternary conditional operator
-
-=item * C<Sidef::Types::Array::HCArray> - Hybrid code/array structure
-
-=item * C<Sidef::Meta::Assert> - Assertion expressions
-
-=item * C<Sidef::Meta::Module> - Module definitions
-
-=item * C<Sidef::Meta::Included> - Included code
-
-=item * C<Sidef::Meta::PrefixMethod> - Prefix method calls
-
-=back
-
-=head1 OPTIMIZATION WORKFLOW
-
-The typical optimization workflow:
-
-=over 4
-
-=item 1. Parse source code into AST
-
-=item 2. Create optimizer instance
-
-=item 3. Call C<optimize()> on the AST structure
-
-=item 4. Optimizer recursively processes all nodes
-
-=item 5. Constant expressions are evaluated
-
-=item 6. Method calls on constants are executed
-
-=item 7. Optimized AST is returned
-
-=item 8. Optimized AST is used for code generation
-
-=back
-
-=head1 PERFORMANCE CONSIDERATIONS
-
-=over 4
-
-=item * The optimizer caches method lookups extensively
-
-=item * Address tracking prevents redundant processing of shared nodes
-
-=item * Rule lookup uses hierarchical hashing for O(1) access
-
-=item * Only safe, side-effect-free operations are optimized
-
-=item * Type checking ensures correctness of optimizations
+=item * C<< $self->{_addr} >> - Per-instance C<refaddr> hash preventing
+repeated optimization of shared nodes in selected handlers.
 
 =back
 
@@ -475,15 +479,29 @@ The typical optimization workflow:
 
 =over 4
 
-=item * Only pure functions with constant arguments are optimized
+=item * Folding relies strictly on an explicit allowlist rather than general
+purity analysis; methods such as C<eval>, lazy glob helpers (C<pipe>,
+C<backtick>), and glob/Perl data-type constructors are folded because they are
+listed.
 
-=item * Methods with side effects are not optimized
+=item * Expressions involving C<Math::MPFR>, C<Math::MPC>, or stringified
+non-integer C<Math::GMPq> values are skipped to preserve runtime C<Num!PREC>
+semantics.
 
-=item * Very large constant arrays/strings may not be optimized
+=item * Calls with attached blocks, multiple top-level argument entries, or
+multi-key argument hash references are not folded.
 
-=item * User-defined methods are generally not optimized
+=item * Matching uses exact C<ref()> equality; subclasses and unregistered
+types are not folded, and unblessed receivers are skipped.
 
-=item * Some complex control flow may limit optimization
+=item * No time or size limit is imposed on compile-time evaluation of matched
+constant expressions.
+
+=item * In scalar context, C<optimize()> uses the last key visited by
+C<keys %{$struct}>, so multi-key AST hashes depend on hash iteration order.
+
+=item * Handlers that do not record C<refaddr> in C<< $self->{_addr} >> may
+re-traverse shared AST nodes.
 
 =back
 
@@ -491,13 +509,17 @@ The typical optimization workflow:
 
 =over 4
 
-=item * L<utf8> - UTF-8 handling
+=item * Perl C<5.016> or newer
 
-=item * L<Scalar::Util> - C<refaddr> for object tracking
+=item * L<utf8> and L<constant>
 
-=item * L<Algorithm::Loops> - C<NestedLoops> for rule tree building
+=item * L<Scalar::Util> (C<refaddr>, C<reftype>)
 
-=item * Various C<Sidef::Types::*> modules for type implementations
+=item * C<Math::GMPq> (C<Math::GMPq::Rmpq_integer_p> is invoked when
+inspecting rational values)
+
+=item * Dynamically loaded C<Sidef::Types::*> modules referenced during rule
+registration
 
 =back
 
@@ -507,11 +529,11 @@ The typical optimization workflow:
 
 =item * L<Sidef> - The Sidef programming language
 
-=item * L<Sidef::Parser> - Sidef parser that generates the AST
+=item * L<Sidef::Parser> - Parser that produces the AST
 
 =item * L<Sidef::Deparse> - AST to source code converter
 
-=item * L<Sidef::Types::*> - Sidef type implementations
+=item * C<Sidef::Types::*> - Sidef type implementations
 
 =back
 
