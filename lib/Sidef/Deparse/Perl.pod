@@ -2,7 +2,7 @@
 
 =head1 NAME
 
-Sidef::Deparse::Perl - Translates the AST of a Sidef program into Perl code
+Sidef::Deparse::Perl - Translates a Sidef AST into Perl code
 
 =head1 SYNOPSIS
 
@@ -15,109 +15,196 @@ Sidef::Deparse::Perl - Translates the AST of a Sidef program into Perl code
 
 =head1 DESCRIPTION
 
-This module is the back-end of the Sidef compiler. It receives the abstract syntax tree
-that is built by L<Sidef::Parser> and returns a string of Perl code, which is then executed
-by C<Sidef::execute_perl()> or written to a file (C<sidef -R perl>, C<sidef -c>).
+This module is the back end of the Sidef compiler. It takes the abstract syntax
+tree produced by L<Sidef::Parser> and returns Perl source code, which is then
+executed by C<Sidef::execute_perl()> or written out (C<sidef -R perl>,
+C<sidef -c>).
 
-It is not meant to be used directly: see L<Sidef> (C<compile_code>, C<compile_ast>).
+It is normally invoked through L<Sidef> (C<compile_code>, C<compile_ast>)
+rather than directly.
 
 =head1 DESIGN
 
 =head2 Expressions
 
-Every expression of the AST is a hash: C<< {self => OBJECT, ind => [...], call => [...]} >>.
-C<deparse_expr()> processes it in three steps:
+Each AST expression is a hashref: C<< {self => OBJECT, ind => [...], call => [...]} >>.
+C<deparse_expr()> processes it in three stages:
 
 =over 4
 
 =item 1.
 
-the object itself (C<self>) is handled by a I<node handler>, which is a method named C<_node_*>
-selected from the type of the object (see C<%NODE_HANDLERS>);
+C<self> is dispatched by reference type: first through C<%NODE_HANDLERS>
+(C<_node_*> methods), then nested C<HASH> nodes, C<%COMPOSITE_CONSTANTS>
+(ranges, C<Gauss>, C<Quadratic>, C<Quaternion>, C<Fraction>, and C<Mod>), and
+finally C<%DATA_TYPES> (loading the corresponding module and returning its
+package name). An unknown node type dies with an error.
 
 =item 2.
 
-the indices (C<ind>) are applied: C<_apply_indices()>;
+Indices (C<ind>) are applied by C<_apply_indices()>, emitting array or hash
+lookups and slices. Intermediate containers autovivify as blessed Sidef arrays
+or hashes.
 
 =item 3.
 
-the method calls and the operators (C<call>) are applied: C<_apply_calls()>.
-The operators that need special code (assignments, C<==>, C<< <=> >>, prefix operators, etc.) are
-handled in C<_special_call()> and C<_unary_operator()>, the others in C<_generic_call()>.
+Calls and operators (C<call>) are applied by C<_apply_calls()>.
+C<_special_call()> handles C<Hash(...)> and C<:(...)> constructors, C<return>,
+references (C<\>, C<&>, C<*>), prefix and postfix C<++>/C<-->, lazy operators
+(C<?>, C<||>, C<&&>, C<:=>, C<||=>, C<&&=>, C<\\>, C<\\=>), assignment (C<=>),
+compound reassignment (C<+=>, C<-=>, C<%=>, C<*=>, C<//=>, C</=>, C<&=>, C<|=>,
+C<^=>, C<**=>, C<E<lt>E<lt>=>, C<E<gt>E<gt>=>, C<÷=>), equality (C<==>, C<!=>),
+smartmatch (C<~~>, C<!~>), comparison (C<< <=> >>), and first-in-chain unary
+prefix operators via C<_unary_operator()>. Everything else goes through
+C<_generic_call()>, which handles ordinary and dynamic method calls, mutator
+methods ending in C<!> (via C<_lvalue_op_call()>), cached operator method names
+(C<_op_call()>), and postfix C<if>.
 
 =back
 
-Adding the support for a new type of node means writing a C<_node_*> method and listing it in C<%NODE_HANDLERS>.
+If the resulting expression code is empty, C<deparse_expr()> returns C<()>.
+To add support for a new node type, implement a C<_node_*> method and register
+it in C<%NODE_HANDLERS>.
 
-=head2 Assembly of the program
+For simpler generated code, C<_with_forms()> attaches optional C<void> and
+C<bool> variants indexed by the generated expression string. C<_form()> retrieves
+them where a value is discarded (non-final statements via C<_void_statements()>)
+or tested only for truth (C<for> and ternary conditions, C<!>, C<&&>, C<||>).
 
-The code of a program is assembled by C<_program()> from the following parts:
+=head2 Program assembly
+
+C<_program()> concatenates a program in the following order:
 
 =over 4
 
-=item header
+=item B<header>
 
-the pragmas and the options of the program (C<-w>, C<-W>, C<-P>, C<-M>);
+Emitted only by C<deparse()>. Prepends the user-supplied C<header> option to
+the default pragmas (C<use utf8>, C<use strict>, C<use feature>, autoflush) and
+option handlers for C<-w>, C<-W>, C<-P>, and C<-M>.
 
-=item preamble
+=item B<before>
 
-the lines that must be executed first, which are collected while the AST is processed:
-C<use Module;>, C<use constant NAME =E<gt> ...;>, C<BEGIN> blocks (see C<_prelude()>);
+Caller-supplied code inserted before the preamble.
 
-=item declarations
+=item B<persistent_decls>
 
-the C<my> declarations of the outermost scope;
+In persistent mode (when generating a program with a header), C<our>
+declarations collected from earlier compilations so top-level variables stay
+visible across runs.
 
-=item statements
+=item B<preamble>
 
-the program itself.
+Lines registered once via C<_prelude()>: module loads, C<use constant>
+declarations, C<BEGIN> blocks, cached operator names, predefined C<ENV>/C<ARGV>
+setup, and helper subs such as C<_LVALUE_OP_CALL>. Cleared after each emission
+in persistent mode while C<preamble_seen> continues preventing duplicates.
+
+=item B<declarations>
+
+Hoisted C<my> declarations for the outermost scope.
+
+=item B<statements>
+
+The deparsed top-level statements (in C<void> context except for the last one),
+joined by C<between> (C<;> by default).
+
+=item B<after>
+
+Caller-supplied trailing code (C<;> by default). When a top-level C<MAIN>
+function is declared, a C<< Sidef::Variable::GetOpt->new(...) >> call is
+appended here.
 
 =back
 
-=head2 Scopes and hoisted declarations
+=head2 Scopes, hoisting, and persistent mode
 
-An expression of the AST can declare variables in the middle of a statement (C<if (var x = f()) {...}>), but
-a Perl C<my> variable is visible only in the next statements. For this reason, the declarations are
-I<hoisted>: they are collected in the scope of the enclosing block (C<_hoist()>) and emitted at the beginning of that block.
+AST expressions can introduce variables mid-statement (for example,
+C<if (var x = f()) {...}>), whereas Perl C<my> variables are visible only after
+their declaration. C<_hoist()> therefore collects declarations in the enclosing
+frame created by C<_with_scope()>, and emits them together at the start of
+that block.
 
-A scope is created by C<_with_scope()>, which returns the hoisted declarations followed by the code of the block.
+Condition helpers (C<_condition()> and C<with>) bind inline C<my (...)> lists
+inside the conditional expression itself. In a persistent top-level frame,
+C<_hoist()> converts leading C<my> declarations into C<our> declarations via
+C<_persist()>, and C<_prelude()> likewise promotes top-level C<my> preamble
+variables so they persist across subsequent C<deparse()> calls (such as in the
+interactive REPL).
 
-=head2 Names
+=head2 Names and constants
 
-Every variable, function and class receives a unique number (C<_id()>) that is appended to its name:
-C<var x> becomes C<$x_1>. The generated code is deterministic.
+C<_id()> assigns each AST object a deterministic sequential integer based on
+C<refaddr()> and retains a reference to the object so addresses cannot be
+reused. Lexical variables, functions, and blocks append that ID (C<var x>
+becomes C<$x_1>). Global variables keep C<$class::$name> with no suffix, and
+unnamed variables emit C<undef>. Anonymous functions use C<__FUNC__>, while
+non-identifier function names use C<__NONANN__> with an ID suffix.
 
-The numbers, the constants and the objects that were already emitted are kept by the deparser, which is
-therefore reused for C<eval()>: see L</deparse_nested>.
+C<_constant()> emits C<< use constant NAME => ... >> lines in the preamble so
+values are built once at load time rather than on every evaluation. Numbers,
+strings, and predefined filehandles (C<STDIN>, C<STDOUT>, C<STDERR>, C<ARGF>,
+C<DATA>) supply a cache key so equal values share a single constant. Other
+constant nodes (regexes, complex numbers, files, directories, pipes, backticks,
+C<Null>, C<PerlCode>, module wrappers, and C<%COMPOSITE_CONSTANTS>) do not pass
+a cache key and receive separate constant declarations. Shared parameter
+descriptor tables (C<ParamVars*>, C<ParamTable*>) are likewise emitted as
+cached constants whenever no parameter defines a C<where_block> or
+C<where_expr>.
 
-=head2 Constants
+Deparser state (C<ids>, C<declared>, C<cache>, C<counters>, C<preamble_seen>)
+is kept on the instance so it can be reused for C<eval()> (see
+L</deparse_nested>) and persistent sessions.
 
-The literals (numbers, strings, regular expressions, files, etc.) are created once, as constants
-(C<_constant()>), and the equal literals share the same constant.
+=head2 Functions and returns
 
-=head2 Classes
+Functions, methods, and anonymous blocks compile to blessed
+C<Sidef::Types::Block::Block> objects. Redefined functions and multimethods
+are attached to the parent callable's C<kids> array.
 
-A class is compiled into a single call of C<< Sidef::Object::Class->declare(...) >>. The call receives only
-declarative information:
+Nodes in C<%DIRECT_NODES> (C<HASH>, C<If>, C<With>, C<While>, C<CFor>, C<Loop>,
+C<Do>, C<Return>, C<Ternary>) do not introduce an inner Perl subroutine, so
+C<return> inside them emits a direct Perl C<return>. Inside any nested
+subroutine (such as C<ForEach>, C<ForIn>, C<Given>, C<Gather>, or a nested
+block), C<return> assigns to C<@return> and jumps via C<goto END_$id>. Both
+C<@return> and the C<END_$id:> label are emitted only when required (or for
+empty function bodies).
+
+=head2 Classes, structs, and subsets
+
+Each class or struct emits a single C<< Sidef::Object::Class->declare(...) >>
+call containing only declarative metadata:
 
     Sidef::Object::Class->declare(
-        key      => ...,        # unique key of the declaration
-        package  => ...,        # the Perl package of the class
-        name     => ...,        # the name of the class
-        type     => 'class',
-        parents  => [...],      # the keys of the declarations of the parent classes
-        params   => [...],      # the parameters of the constructor
-        attrs    => [...],      # the names of the attributes (`has`)
-        defaults => sub {...},  # evaluates the default values of the parameters
-        build    => sub {...},  # evaluates the attributes
+        key      => ...,        # declaration key (stored on the AST node)
+        package  => ...,        # Perl package name
+        name     => ...,        # normalized type name
+        type     => 'class',    # or 'struct'
+        parents  => [...],      # parent declaration keys
+        params   => [...],      # constructor parameter descriptors
+        attrs    => [...],      # attribute names (`has`)
+        defaults => sub {...},  # parameter defaults (or undef)
+        build    => sub {...},  # attribute initializers (or undef)
     );
 
-The methods of the class are installed in the package, as usual. Everything else is done at run-time
-by L<Sidef::Object::Class>: inheritance (C3), resolution of the fields, constructor and accessors.
+Inheritance (C3), field resolution, constructors, and accessors are handled at
+runtime by L<Sidef::Object::Class>.
 
-The built-in classes that are extended (C<class Number {...}>) don't get a declaration. Their methods are installed
-in place, the original method being kept as a fallback for the multiple dispatch.
-Structs are classes without inheritance and attributes.
+Methods are registered in C<< %{$package::__SIDEF_CLASS_METHODS__} >> and
+installed as Perl sub wrappers calling C<< $var->call(@_) >>; anonymous methods
+(C<__FUNC__>) are skipped. C<AUTOLOAD> gets a dedicated Perl C<AUTOLOAD>
+wrapper, and C<==> and C<< <=> >> are additionally wired through
+C<use overload> (C<eq> and C<cmp>).
+
+Extended built-in classes (such as C<class Number {...}>) do not emit
+C<declare()>. If they inherit from user-defined classes, they call
+C<< Sidef::Object::Class->extend($package, @parents) >>. Their methods are
+installed in place, capturing any existing Perl method via C<UNIVERSAL::can> as
+a C<fallback> block for multiple dispatch.
+
+Structs are declared without parents or attributes. Subsets compile to a Perl
+package using C<parent> (with C<-norequire>) and a C<__subset_validation__>
+subroutine that checks parent subsets before running the subset's own block.
 
 =head1 METHODS
 
@@ -125,21 +212,37 @@ Structs are classes without inheritance and attributes.
 
     my $deparser = Sidef::Deparse::Perl->new(%options);
 
-Options:
+Creates a new deparser instance. Supported options:
 
 =over 4
 
-=item opt
+=item B<opt>
 
-the command-line options of C<sidef> (C<-c>, C<-w>, C<-W>, C<-P>, C<-M>);
+Hashref of C<sidef> command-line options: C<-c> (loads modules via
+C<main::__load_sidef_module__()>), C<-w> (C<Carp::cluck> on warnings), C<-W>
+(C<Carp::confess> on warnings and dies), C<-P> (sets number precision to
+C<4 * abs(int($opt-E<gt>{P}))>), and C<-M> (sets rounding mode: C<zero>,
+C<+inf>, C<-inf>, C<inf>, C<faith>; anything else maps to C<0>).
 
-=item environment_name
+=item B<environment_name>
 
-the name of the Perl package that contains the generated code (C<main> by default);
+Perl package that holds generated code (defaults to C<main>, including when
+empty or undefined).
 
-=item header, before, between, after
+=item B<header>
 
-strings that are added to the header, before the code, between the statements and after the code.
+String prepended before the default pragma and option header (default C<''>).
+
+=item B<before>, B<between>, B<after>
+
+Strings inserted before the preamble, between top-level statements, and after
+the statements (defaults: C<''>, C<';'>, C<';'>).
+
+=item B<persistent>
+
+When true, promotes top-level hoisted C<my> declarations and preamble C<my>
+variables to C<our> declarations and re-emits them across calls to
+C<deparse()>.
 
 =back
 
@@ -147,45 +250,71 @@ strings that are added to the header, before the code, between the statements an
 
     my $code = $deparser->deparse($ast);
 
-Returns the Perl code of a program.
+Deparses a full program AST with its header and a trailing newline.
 
 =head2 deparse_nested
 
     my $code = $deparser->deparse_nested($ast);
 
-Returns the Perl code of a piece of code that is deparsed while the program is running (the code of C<eval()>), in the context of the program:
-the names, the constants and the declarations that already exist are reused, and the header is omitted.
+Deparses code evaluated at runtime (for C<eval()>) inside the current
+deparser's context. It omits the header and C<persistent_decls>, temporarily
+resets C<before>, C<after>, C<preamble>, and C<frames> (so only newly added
+preamble lines appear in the returned snippet), and reuses existing IDs,
+constants, C<declared> entries, and C<preamble_seen>.
+
+Generated C<eval()> calls invoke the internal helper
+C<Sidef::Deparse::Perl::__eval__($id, $source)>, which restores the saved
+parser state from C<%Sidef::EVALS>, parses C<$source> in C<eval_mode>, and
+returns C<< $Sidef::DEPARSER->deparse_nested($ast) >>.
 
 =head2 deparse_script
 
     my @statements = $deparser->deparse_script($struct);
+    my $last       = $deparser->deparse_script($struct);
 
-Deparses a sequence of statements. In scalar context, it returns the last statement.
+Deparses a script hash (C<< {namespace => \@statements} >>), sorting namespace
+keys when more than one is present. In scalar context, returns the last
+statement.
 
 =head2 deparse_expr
 
     my $code = $deparser->deparse_expr($expr);
 
-Deparses one expression.
+Deparses a single expression hash. Returns C<''> if C<< $expr->{self} >> is not
+a reference, or C<()> if the deparsed result is empty.
 
 =head2 deparse_args
 
     my $code = $deparser->deparse_args(@args);
 
-Deparses a list of arguments and returns it in parentheses: C<(a,b,c)>.
+Deparses script hashes, expression/AST objects, or raw strings and joins them
+in parentheses: C<(a,b,c)>.
 
 =head2 load_mod
 
     $deparser->load_mod('Sidef::Types::Array::Array');
 
-Makes the generated program load a Sidef module.
+Adds a module load to the preamble (C<use Module;>, or
+C<main::__load_sidef_module__("Module");> under C<-c>).
+
+=head2 checkpoint
+
+    my $state = $deparser->checkpoint();
+
+Returns a shallow snapshot of the internal C<declared> registry (functions,
+blocks, classes, structs, subsets, constants, and predefined variables already
+emitted).
+
+=head2 rollback
+
+    $deparser->rollback($state);
+
+Restores the C<declared> registry from a snapshot returned by C<checkpoint()>.
+Other state (C<ids>, C<cache>, C<counters>, C<preamble>, and
+C<persistent_decls>) is not affected.
 
 =head1 SEE ALSO
 
 L<Sidef>, L<Sidef::Parser>, L<Sidef::Object::Class>, L<Sidef::Deparse::Sidef>
-
-=head1 AUTHOR
-
-Daniel Șuteu (trizen)
 
 =cut
