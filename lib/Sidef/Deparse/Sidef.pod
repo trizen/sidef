@@ -2,7 +2,7 @@
 
 =head1 NAME
 
-Sidef::Deparse::Sidef - Converts the AST of a Sidef program back into Sidef code
+Sidef::Deparse::Sidef - Converts a Sidef AST back into Sidef code
 
 =head1 SYNOPSIS
 
@@ -10,64 +10,101 @@ Sidef::Deparse::Sidef - Converts the AST of a Sidef program back into Sidef code
 
     my $sidef = Sidef->new(name => 'example');
 
-    # Parse the code, and deparse the AST
+    # Parse and deparse in one step
     my $code = $sidef->compile_code('say [1,2,3].map{ _ ** 2 }', 'Sidef');
 
-    # Or: deparse an existing AST
+    # Deparse an existing AST
     my $ast  = $sidef->parse_code('var x = 1 + 2 * 3');
     my $code = $sidef->compile_ast($ast, 'Sidef');
 
-From the command-line:
+    # Or use the deparser directly
+    my $deparser = Sidef::Deparse::Sidef->new(indent => 4);
+    my $code     = $deparser->deparse($ast);
+
+From the command line:
 
     sidef -r script.sf            # deparse the program (same as: -R sidef)
-    sidef -O2 script.sf           # optimize, deparse and parse again
+    sidef -O2 script.sf           # optimize, deparse, and reparse
 
 =head1 DESCRIPTION
 
-C<Sidef::Deparse::Sidef> generates human-readable Sidef code from the Abstract Syntax Tree (AST) created
-by L<Sidef::Parser>. Its purpose is to show how the parser understands a program, therefore the generated
-code never relies on the precedence of the operators: every operator expression that is the operand of
-another operator is parenthesized.
+C<Sidef::Deparse::Sidef> generates human-readable Sidef code from the Abstract Syntax Tree (AST)
+produced by L<Sidef::Parser>. Because it is meant to show exactly how the parser grouped a program,
+the output never relies on operator precedence—every non-atomic operand is parenthesized:
 
-    1 + 2 * 3          becomes    1 + (2 * 3)
-    10 - 3 - 2         becomes    (10 - 3) - 2
-    -x ** 2            becomes    -(x ** 2)
-    a < b < c          becomes    (a < b) && (b < c)
-    a = b = c          becomes    a = (b = c)
-    a and b or c       becomes    (a and b) or c
-    x ? 1 : y ? 2 : 3  becomes    x ? 1 : (y ? 2 : 3)
-    var z = x + y      becomes    var z = (x + y)
+    1 + 2 * 3          ->    1 + (2 * 3)
+    10 - 3 - 2         ->    (10 - 3) - 2
+    -x ** 2            ->    -(x ** 2)
+    a < b < c          ->    (a < b) && (b < c)
+    a = b = c          ->    a = (b = c)
+    a and b or c       ->    (a and b) or c
+    x ? 1 : y ? 2 : 3  ->    x ? 1 : (y ? 2 : 3)
+    var z = x + y      ->    var z = (x + y)
 
-The operands that are atoms (variables, literals, calls, indices, blocks) are not parenthesized.
-The expressions that are statements, the arguments of a call, the elements of an array and the conditions
-of the control-flow statements are not operands, so they are not parenthesized either. The modifiers
-C<if> and C<while> are applied on the whole statement from their left: C<x = 1 if (a && b)>.
+Atoms (unsigned literals, variables, calls, indices, blocks, and parenthesized groups) are left
+unparenthesized. Non-atomic expressions—including operators, unary prefixes (such as C<-x> and
+negative numbers), C<local>, declarations, and C<return>/C<goto>—are parenthesized whenever they
+appear as operands, as the value of a declaration or named parameter (C<name: (a + b)>), or as the
+argument of C<return>/C<goto>.
 
-The generated code is parsed again into an equivalent AST. It can be used for inspecting
-a program, for normalizing its style, and for the optimization level C<-O2>.
+Top-level statements, call arguments, and array or list elements are not wrapped in extra
+parentheses. Control-flow headers always wrap their own conditions in C<(...)>. Statement modifiers
+C<if> and C<while> apply to the entire left-hand expression without wrapping it (e.g.,
+C<x = 1 if (a && b)>), whereas C<do { ... } while (cond)> always parenthesizes its condition.
 
-The rest of the generated code:
+The generated code reparses into an equivalent AST (used for inspection, style normalization, and
+C<-O2>) and:
 
 =over 4
 
-=item * uses the infix syntax of the operators, the blocks and the control-flow statements with
-indentation, the hyper-operators, the interpolated strings (C<"x = #{x}">), and the implicit topic
-calls (C<.method>);
+=item *
 
-=item * writes the rational numbers as rational numbers: C<Number("3/2")> (they are never converted
-into decimal numbers);
+uses infix operator syntax, indented blocks and control-flow statements (C<for> for
+single-expression loops, C<foreach> for multi-expression loops), hyper-operators, implicit topic
+calls (C<.method>), and interpolated strings (C<"x = #{x}">) when representable;
 
-=item * keeps the structure of the AST, when the same code can be parsed into different ASTs
-(for example C<(a < b) < c> and C<a < b && b < c>, or C<(a = b) += c> and C<a = (b += c)>).
+=item *
+
+preserves exact numeric forms: rationals as C<Number("3/2")>, floats with an C<f> suffix, pure
+non-negative imaginary values with an C<i> suffix (other complex numbers as
+C<Complex(real, imag)>), and special values as C<Inf>, C<-Inf>, or C<NaN>, while folding unary
+C<+> and C<-> on numeric literals;
+
+=item *
+
+preserves AST distinctions that would otherwise collapse or reparse differently—such as
+C<< (a < b) < c >> vs C<< a < b && b < c >>, C<< (a = b) += c >> vs C<< a = (b += c) >>,
+C<(a{x})[i]> vs C<a{x}[i]>, C<x.method(){...}> vs C<x.method {...}>, and C<x.method()(a)> vs
+C<x.method(a)>—and adds parentheses when adjacent prefix characters would otherwise merge into
+another operator (e.g., avoiding C<--x>).
 
 =back
 
 =head2 Precedence
 
-Every expression is deparsed into the pair C<($code, $precedence)>, where C<$precedence> is the binding
-strength of the outermost construct of C<$code>, using the precedence levels of L<Sidef::Parser> (see
-C<Sidef::Parser::infix_precedence()>). It is used for deciding when the parentheses are required: an operand
-that is not an atom is always parenthesized.
+Every expression is deparsed into C<($code, $precedence)>, where C<$precedence> tracks the binding
+strength of the outermost construct using L<Sidef::Parser> (C<PREC_ASSIGN>, C<PREC_TERNARY>,
+C<PREC_WORD_OP>, C<PREC_OPERAND>, C<infix_precedence()>, and C<keyword_precedence()>), plus three
+local levels:
+
+=over 4
+
+=item * C<P_RETURN> (C<PREC_ASSIGN - 1>)
+
+Prefix keywords and statements such as C<return>, C<goto>, declarations, and bare C<say>/C<print>.
+
+=item * C<P_PREFIX> (C<PREC_OPERAND + 1>)
+
+Unary prefix operators, negative numeric literals, and C<local>.
+
+=item * C<P_ATOM> (C<PREC_OPERAND + 2>)
+
+Atomic expressions.
+
+=back
+
+Whenever an expression is placed in an operand slot, it is parenthesized if
+C<< $precedence < P_ATOM >>.
 
 =head1 METHODS
 
@@ -75,88 +112,138 @@ that is not an atom is always parenthesized.
 
     my $deparser = Sidef::Deparse::Sidef->new(%options);
 
-Creates a new deparser. The options are:
+Creates a new deparser instance. Supported options:
 
 =over 4
 
-=item * C<before> - text placed before the code (default: C<''>)
+=item * C<before> (default: C<''>)
 
-=item * C<between> - text placed between the statements (default: C<"\n">)
+Text prepended before the deparsed output in C<deparse>.
 
-=item * C<after> - text placed after the code (default: C<"\n">)
+=item * C<between> (default: C<"\n">)
 
-=item * C<class> - the current namespace (default: C<'main'>)
+Separator inserted between statements in C<deparse>. Only when set to the default C<"\n"> are blank
+lines added around multi-line definitions (C<func>, C<method>, C<class>, C<module>, C<struct>,
+C<subset>) and around multi-line top-level statements.
 
-=item * C<indent> - the number of spaces used for each level of indentation (default: C<4>)
+=item * C<after> (default: C<"\n">)
 
-=item * C<data_types> - a hash that maps the name of a Perl class to the name of the type in Sidef
+Text appended after the deparsed output in C<deparse>. When a C<DATA> section is encountered,
+C<\n__DATA__\n...> is appended to this attribute on first visit.
+
+=item * C<class> (default: C<'main'>)
+
+Current namespace used to omit redundant package qualifiers (temporarily localized inside C<module>
+blocks and named includes). User-defined names colliding with built-in classes remain qualified.
+
+=item * C<indent> (default: C<4>)
+
+Number of spaces per indentation level.
+
+=item * C<locations> (default: C<undef>)
+
+Optional array reference used by C<-O2>. When provided, C<die>, C<warn>, and C<assert*> nodes append
+their C<{source, line, file}> metadata to it and embed a C<\x01>I<index>C<\x01> marker in the
+emitted keyword so original locations survive reparsing.
+
+=item * C<data_types> (default: built-in mapping)
+
+Hash reference mapping internal Perl class names (e.g., C<Sidef::DataTypes::Number::Number>) to
+Sidef type names (e.g., C<Number>). Initialized from a shallow copy of the module's default table.
+
+=item * C<opt> (default: C<{}>)
+
+Accepted by the constructor; currently unused.
 
 =back
-
-A blank line is added around the definitions (functions, classes, ...) and around the multi-line statements
-of the top-level, only when C<between> is the default value.
 
 =head2 deparse
 
     my $code = $deparser->deparse($ast);
 
-Deparses a script (the AST returned by C<< Sidef::Parser->parse_script >>) into code.
+Resets the internal seen-reference table, deparses the script AST returned by
+C<< Sidef::Parser->parse_script >> via C<deparse_script>, joins the statements using C<between>, and
+wraps the result with C<before> and C<after>.
 
 =head2 deparse_script
 
     my @statements = $deparser->deparse_script($ast);
+    my $last       = $deparser->deparse_script($ast);
 
-Returns the code of each statement of a script, in list context, or the code of the last statement,
-in scalar context.
+Deparses a script AST (iterating namespaces in sorted key order), splices in
+C<Sidef::Meta::Included> nodes, and skips empty statements. Returns the list of statement strings in
+list context, or the last statement string (C<undef> if empty) in scalar context. Does not reset the
+seen-reference table.
 
 =head2 deparse_expr
 
     my $code = $deparser->deparse_expr($expr);
 
-Returns the code of an expression, which is a hash with the keys C<self>, C<call> and C<ind>,
-or a script.
+Deparses a single expression node (a hashref containing C<self> and optional C<call>/C<ind>), a
+script/group hashref (without C<self>), or a bare AST object/scalar, returning the generated code
+string. Does not reset the seen-reference table.
 
 =head1 THE AST
 
     script    = { namespace => [ statement, ... ] }
     statement = { self => OBJECT | script, call => [ ... ], ind => [ ... ] }
-    call      = { method => NAME, arg => [ ... ] }       # a method call, an operator or a hyper-operator
+    call      = { method => NAME | expr, arg => [ ... ] }
               | { keyword => if|while|and|or, arg => [ expr ] }
-    ind       = { array => [ statement, ... ] } | { hash => [ statement, ... ] }
+    ind       = { array => [ expr, ... ] } | { hash => [ key, ... ] }
 
-The indices are applied before the calls. The operators with the same precedence are stored
-in the same list of calls: C<a + b - c> is C<< { self => a, call => [ +b, -c ] } >>.
+Both C<call> and C<ind> are optional. A C<call> entry represents a method call (including computed
+method names), an infix/postfix operator, or a hyper-operator (whose C<arg> list begins with the
+operator string); C<arg> is optional for bare calls and postfix operators.
+
+Indices (C<ind>) are applied before calls (C<call>). Operators at the same precedence share a single
+C<call> list: C<a + b - c> is represented as
+C<< { self => a, call => [ { method => '+', arg => [b] }, { method => '-', arg => [c] } ] } >>.
+
+A hashref without C<self> represents a script or parenthesized group; single-statement groups unwrap
+to their statement, and empty groups deparse to C<()>. Included files (C<Sidef::Meta::Included>)
+are spliced into the surrounding statement list, wrapping named includes in C<module name { ... }>.
 
 =head1 NOTES
 
 =over 4
 
-=item * The parser replaces the use of the fields of a class inside a method (C<x>) with C<self{:x}>.
-The deparser keeps the explicit form, because it can't know whether a variable with the same name
-is visible in that place.
+=item *
 
-=item * Some objects are written in the function style, such as C<Vector(1, 2)> (instead of C<%v(1 2)>)
-or C<Complex(1, 2)>. This gives an equivalent program.
+The parser rewrites field accesses inside methods (C<x>) to C<self{:x}>. The deparser keeps the
+explicit form because it cannot determine whether a lexical variable shadows the field.
 
-=item * The enumerations (C<enum>) are replaced by their values, as the parser already does.
+=item *
 
-=item * An interpolated string that contains double quotes inside C<#{...}> is written with
-the method C<interpolate>, as there is no way of escaping them.
+Some objects serialize using constructor/function syntax rather than literal sigils—for example
+C<Vector(1, 2)> instead of C<%v(1 2)>, or C<Complex(1, 2)>—yielding an equivalent program.
+
+=item *
+
+Enumerations (C<enum>) are already replaced with their values by the parser.
+
+=item *
+
+Interpolated forms (C<"...">, C<%F"...">, C<%D"...">, C<%X"...">, C<%Perl"...">) are emitted only
+when every argument to C<interpolate> is a plain string or a C<Sidef::Types::Block::Do> node (and,
+for C<%X>/C<%Perl>, followed immediately by a bare C<.run> call); otherwise the call is emitted as
+C<.interpolate(...)>.
+
+=item *
+
+Already-visited blocks, functions, methods, classes, structs, and subsets are tracked by reference
+address to prevent infinite recursion, emitting C<__BLOCK__>, C<__FUNC__>, C<__METHOD__>,
+C<__CLASS__>, or the definition's name.
+
+=item *
+
+Because C<deparse> clears C<_seen> without resetting C<after>, reusing the same deparser instance
+across multiple C<deparse> calls on scripts containing C<DATA> appends additional C<__DATA__> blocks
+to C<< $self->{after} >>.
 
 =back
 
 =head1 SEE ALSO
 
 L<Sidef::Parser>, L<Sidef::Deparse::Perl>
-
-=head1 AUTHOR
-
-Daniel Șuteu
-
-=head1 LICENSE AND COPYRIGHT
-
-Copyright © 2013-2026 Daniel Șuteu, Ioana Fălcușan
-
-This program is free software; you can redistribute it and/or modify it under the terms of the B<Artistic License (2.0)>.
 
 =cut
