@@ -1221,25 +1221,21 @@ sub _skip_c_comment {
     my ($self, %opt) = @_;
 
     local *_ = $opt{code};
+    my ($comment_pos, $comment_line) = ((pos($_) // 0) - 2, $self->{line});
 
-    my ($comment_pos, $comment_line) = (pos($_) - 2, $self->{line});
-    while (1) {
-        m{\G.*?\*/}gc && last;
-        /\G.+/gc
-          || (
-              /\G\R/gc
-              ? $self->{line}++
-              : $self->fatal_error(
-                                   incomplete => 1,
-                                   error      => "can't find the end of the multi-line comment",
-                                   code       => $_,
-                                   pos        => $comment_pos,
-                                   line       => $comment_line,
-                                  )
-             );
+    if (m{\G(.*?)\*/}sgc) {
+        my $body = $1;
+        $self->{line} += () = $body =~ /\R/g;
+        return;
     }
 
-    return;
+    $self->fatal_error(
+                       incomplete => 1,
+                       error      => "can't find the end of the multi-line comment",
+                       code       => $_,
+                       pos        => $comment_pos,
+                       line       => $comment_line,
+                      );
 }
 
 # Moves back to the end of the last statement, before the whitespace that was skipped.
@@ -1247,23 +1243,27 @@ sub backtrack_whitespace {
     my ($self, %opt) = @_;
 
     local *_ = $opt{code};
+    my $p = pos($_);
+    return if (!defined($p) || $p <= 0);
 
-    # Backtrack the removal of whitespace
-    while (1) {
-        my $s = substr($_, pos($_) - 1, 1);
+    while ($p > 0) {
+        my $ch = substr($_, $p - 1, 1);
 
-        if ($s =~ /\R/) {
+        if ($ch =~ /\R/) {
             $self->{line} -= 1;
-            pos($_) -= 1;
+            $p -= ($p >= 2 && substr($_, $p - 2, 2) eq "\r\n") ? 2 : 1;
             last;
         }
-        elsif ($s =~ /\h/) {
-            pos($_) -= 1;
+        elsif ($ch =~ /\h/) {
+            --$p;
         }
         else {
             last;
         }
     }
+
+    pos($_) = $p;
+    return;
 }
 
 # Parses a string that starts with any delimiter (including the paired ones) and returns its content.
@@ -1868,9 +1868,19 @@ sub parse_block {
 
         # Special '_' variable
         if ($opt{topic_var} and not $has_vars) {
-            my $code = '_';
             $has_vars = 1;
-            $var_objs = $self->parse_init_vars(code => \$code, type => 'var');
+            my $topic = bless({name => '_', type => 'var', class => $class_name}, 'Sidef::Variable::Variable');
+            $self->_unshift_var(
+                                $class_name,
+                                {
+                                 obj   => $topic,
+                                 name  => '_',
+                                 count => 0,
+                                 type  => 'var',
+                                 line  => $self->{line},
+                                }
+                               );
+            $var_objs = [$topic];
         }
 
         local $self->{current_block} = $block if $has_vars;
@@ -2666,7 +2676,7 @@ sub _parse_assert {
     local *_ = $opt{code};
 
     my $action = $opt{match};
-    my $line   = $self->{line};    # the line where the assertion begins
+    my $line   = $self->{line};                                  # the line where the assertion begins
     my $arg    = $self->_parse_arg_or_obj(code => $opt{code});
 
     # The original location of the assertion (when the code was reparsed by `-O2`)
@@ -2726,8 +2736,7 @@ sub _parse_die_warn {
     return
       bless(
             {
-             %$location,
-             arg => $arg,
+             %$location, arg => $arg,
             },
             $action eq 'die'
             ? "Sidef::Meta::Error"
@@ -2842,13 +2851,13 @@ sub _check_misplaced_keyword {
     my ($self, %opt) = @_;
 
     local *_ = $opt{code};
+    my $start = pos($_) // 0;
 
-    # Misplaced keywords (for better error messages)
     if (/\G(elsif|else|orwith)\b/gc) {
         my $word = $1;
         $self->fatal_error(
                            code   => $_,
-                           pos    => pos($_) - length($word),
+                           pos    => $start,
                            error  => "unexpected `$word`",
                            reason => (
                                       $word eq 'orwith' ? "`orwith` must follow a `with` statement"
@@ -2865,7 +2874,7 @@ sub _check_misplaced_keyword {
         my $word = $1;
         $self->fatal_error(
                            code  => $_,
-                           pos   => pos($_) - length($word),
+                           pos   => $start,
                            error => "unknown keyword `$word`",
                            hint  => "use `elsif` (or `else if`) instead",
                           );
@@ -2874,7 +2883,7 @@ sub _check_misplaced_keyword {
     if (/\Gcatch\h*(?=\{)/gc) {
         $self->fatal_error(
                            code   => $_,
-                           pos    => pos($_) - 5,
+                           pos    => $start,
                            error  => "unexpected `catch`",
                            reason => "`catch` must follow a `try` block",
                           );
@@ -2887,13 +2896,12 @@ sub _check_misplaced_keyword {
         if ($word eq 'continue' or not defined $self->find_var($word, $self->{class})) {
             $self->fatal_error(
                                code   => $_,
-                               pos    => pos($_) - length($word),
+                               pos    => $start,
                                error  => "unexpected `$word`",
                                reason => "`$word` can only be used inside a `given(...) {...}` block",
                               );
         }
-        pos($_) -= length($word);
-        /\G\Q$word\E\h*/gc;
+        pos($_) = $start;
     }
 
     return;

@@ -557,6 +557,7 @@ my %NODE_HANDLERS = (
     },
     'Sidef::Types::Array::HCArray' => sub {
         my ($self, $obj) = @_;
+        return if $self->{_addr}{refaddr($obj)}++;
         foreach my $item (@$obj) {
             $item = $self->optimize_expr($item) if ref($item) eq 'HASH';
         }
@@ -711,15 +712,35 @@ sub optimize_expr {
             and !exists($call->{block})
             and @{$call->{arg}} == 1) {
 
-            my $umethod = $unary_methods->{$method};
-            my $opt_obj = $self->optimize_expr(
-                                               {
-                                                self => $call->{arg}[0],
-                                                (defined($umethod) ? (call => [{method => $umethod}]) : ()),
-                                               }
-                                              );
+            if ($method eq '+') {
+                my $opt_arg = $self->_optimize_args($call->{arg});
+                my $first   = $opt_arg->[0];
 
-            if ($method ne '+' || ref($opt_obj) ne 'HASH') {
+                if (ref($first) ne 'HASH') {
+                    $self_obj = $first;
+                    $ref_obj  = ref($first) || undef;
+                    next;
+                }
+
+                if (keys(%$first) == 1) {
+                    my ($vals) = values(%$first);
+                    if (ref($vals) eq 'ARRAY' && @$vals == 1 && ref($vals->[0]) ne 'HASH') {
+                        $self_obj = $vals->[0];
+                        $ref_obj  = ref($vals->[0]) || undef;
+                        next;
+                    }
+                }
+
+                $new_call->{arg} = $opt_arg;
+            }
+            else {
+                my $opt_obj = $self->optimize_expr(
+                                                   {
+                                                    self => $call->{arg}[0],
+                                                    call => [{method => $unary_methods->{$method}}],
+                                                   }
+                                                  );
+
                 if (ref($opt_obj) ne 'HASH') {
                     $self_obj = $opt_obj;
                     $ref_obj  = ref($opt_obj) || undef;
@@ -743,8 +764,8 @@ sub optimize_expr {
             }
         }
 
-        $new_call->{arg}   = $self->_optimize_args($call->{arg})   if exists $call->{arg};
-        $new_call->{block} = $self->_optimize_args($call->{block}) if exists $call->{block};
+        $new_call->{arg}   = $self->_optimize_args($call->{arg})   if exists($call->{arg}) && !exists($new_call->{arg});
+        $new_call->{block} = $self->_optimize_args($call->{block}) if exists($call->{block});
 
         # Constant folding
         if (    defined($ref_obj)
